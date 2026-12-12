@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { AppConfig, BackendStatus, DataSourceId } from '../../../electron/shared/types'
+import type { AppConfig, AutoConfigReport, BackendStatus, DataSourceId } from '../../../electron/shared/types'
+import { METRICS } from '../../../electron/shared/types'
 import { HotkeyInput } from '../common/HotkeyInput'
 
 interface SettingsPageProps {
@@ -8,12 +9,35 @@ interface SettingsPageProps {
   saving: boolean
   backends: BackendStatus[]
   probing: boolean
+  autoReport: AutoConfigReport | null
+  autoRunning: boolean
+  onAutoConfigure: () => Promise<unknown>
   onSave: (patch: unknown) => Promise<{ ok: boolean; error?: string }>
   onReset: () => Promise<AppConfig>
   onSwitchSource: (id: string) => Promise<{ ok: boolean; message: string }>
 }
 
-export function SettingsPage({ config, sourceLabel, saving, backends, probing, onSave, onReset, onSwitchSource }: SettingsPageProps) {
+const TIER_TEXT: Record<string, string> = {
+  entry: '入门 / 核显',
+  mainstream: '主流',
+  high: '高性能',
+  flagship: '旗舰',
+  unknown: '未识别'
+}
+
+const SOURCE_TEXT: Record<string, string> = {
+  native: '本机系统（真实 CPU / 内存 / AMD GPU）',
+  nvml: 'NVIDIA NVML（驱动层真实遥测）',
+  lhm: 'LibreHardwareMonitor（WMI 真实传感器）',
+  wmi: 'LibreHardwareMonitor（WMI 真实传感器）',
+  simulated: '模拟数据源（仅当真实源全部不可用）'
+}
+
+export function SettingsPage({
+  config, sourceLabel, saving, backends, probing,
+  autoReport, autoRunning, onAutoConfigure,
+  onSave, onReset, onSwitchSource
+}: SettingsPageProps) {
   const [draft, setDraft] = useState<AppConfig>(() => structuredClone(config))
   const [switching, setSwitching] = useState(false)
 
@@ -39,11 +63,22 @@ export function SettingsPage({ config, sourceLabel, saving, backends, probing, o
   const capLabel = (on: boolean) => on ? '支持' : '不支持'
 
   const changeSource = async (id: DataSourceId) => {
-    setGeneral({ dataSource: id })
+    setGeneral({ dataSource: id, dataSourcePinned: true })
+    await onSave({ general: { dataSource: id, dataSourcePinned: true } })
     setSwitching(true)
     await onSwitchSource(id)
     setSwitching(false)
   }
+
+  /** 取消手动锁定，重新交给自动识别决定数据源 */
+  const followAuto = async () => {
+    setGeneral({ dataSourcePinned: false })
+    await onSave({ general: { dataSourcePinned: false } })
+    await onAutoConfigure()
+  }
+
+  const profile = autoReport?.profile ?? null
+  const readable = new Set(profile?.readableMetrics ?? [])
 
   return (
     <div className="page">
@@ -53,6 +88,114 @@ export function SettingsPage({ config, sourceLabel, saving, backends, probing, o
       </div>
 
       <div className="settings-grid">
+        <section className="card card-wide">
+          <h3>本机硬件自动识别</h3>
+          <label className="switch-row">
+            <span>每次启动自动识别硬件并自动配置（数据源 / 阈值 / 风扇曲线 / 面板）</span>
+            <input
+              type="checkbox"
+              checked={draft.general.autoConfigure}
+              onChange={(e) => setGeneral({ autoConfigure: e.target.checked })}
+            />
+          </label>
+          <div className="hint">
+            识别过程只读：读取 CPU/显卡型号、内存、显示器与驱动能力，再用实测采样确认每个指标真的读得到。关闭后仍可手动点下面的按钮识别一次。
+          </div>
+
+          {!autoReport && <div className="hint">正在识别本机硬件…</div>}
+
+          {profile && (
+            <>
+              <div className="profile-grid">
+                <div className="profile-item">
+                  <span className="profile-key">处理器</span>
+                  <span className="profile-val">{profile.cpu.name}</span>
+                  <span className="profile-sub">
+                    {profile.cpu.vendor.toUpperCase()} · {profile.cpu.cores} 核 {profile.cpu.threads} 线程
+                    {profile.cpu.maxClockGHz > 0 ? ` · 标称 ${profile.cpu.maxClockGHz}GHz` : ''}
+                  </span>
+                </div>
+                <div className="profile-item">
+                  <span className="profile-key">显卡</span>
+                  <span className="profile-val">{profile.gpu.name}</span>
+                  <span className="profile-sub">
+                    {profile.gpu.integrated ? '核显' : '独显'}
+                    {profile.gpu.vramGB > 0 ? ` · ${profile.gpu.vramGB}GB 显存` : ''}
+                    {` · 档位 ${TIER_TEXT[profile.gpu.tier]}`}
+                  </span>
+                </div>
+                <div className="profile-item">
+                  <span className="profile-key">内存 / 显示</span>
+                  <span className="profile-val">{profile.ramGB > 0 ? `${profile.ramGB} GB` : '未知'}</span>
+                  <span className="profile-sub">{profile.displays} 台显示器 · {profile.os}</span>
+                </div>
+                <div className="profile-item">
+                  <span className="profile-key">自动选择数据源</span>
+                  <span className="profile-val">{SOURCE_TEXT[profile.recommendedSource]}</span>
+                  <span className="profile-sub">{profile.reason}</span>
+                </div>
+              </div>
+
+              <div className="metric-chips">
+                <span className="muted">实测可读：</span>
+                {(profile.readableMetrics.length ? profile.readableMetrics : []).map((key) => (
+                  <span className="metric-chip on" key={key}>{METRICS[key].label}</span>
+                ))}
+                {profile.readableMetrics.length === 0 && <span className="metric-chip off">无</span>}
+                {(['gpuTemp', 'cpuTemp', 'fps'] as const)
+                  .filter((key) => !readable.has(key))
+                  .map((key) => <span className="metric-chip off" key={key}>{METRICS[key].label} 读不到</span>)}
+              </div>
+
+              <div className="backend-list compact">
+                {profile.backends.map((item) => (
+                  <div className="backend-item" key={item.id}>
+                    <div>
+                      <div className="be-name">{item.name}</div>
+                      <div className="be-detail">{item.reason}</div>
+                    </div>
+                    <span className={`backend-badge ${item.available ? 'on' : 'off'}`}>{item.available ? '● 可用' : '○ 不可用'}</span>
+                  </div>
+                ))}
+              </div>
+
+              {profile.hints.length > 0 && (
+                <div className="notice">
+                  <strong>读不到的指标与解锁方式：</strong>
+                  <ul className="hint-list">
+                    {profile.hints.map((hint) => <li key={hint}>{hint}</li>)}
+                  </ul>
+                </div>
+              )}
+
+              {autoReport && autoReport.changes.length > 0 && (
+                <div className="notice">
+                  <strong>本次自动配置：</strong>
+                  <ul className="hint-list">
+                    {autoReport.changes.map((change) => (
+                      <li key={`${change.label}-${change.to}`}>{change.label}：{change.from} → {change.to}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="auto-actions">
+                <button className="btn btn-ghost" onClick={() => void onAutoConfigure()} disabled={autoRunning}>
+                  {autoRunning ? '正在识别…' : '立即重新识别并配置'}
+                </button>
+                {config.general.dataSourcePinned && (
+                  <button className="btn btn-ghost" onClick={() => void followAuto()} disabled={autoRunning || saving}>
+                    数据源改为跟随自动识别
+                  </button>
+                )}
+                <span className="muted auto-stamp">
+                  {autoReport?.appliedAt ? `上次识别：${new Date(autoReport.appliedAt).toLocaleString('zh-CN')}` : ''}
+                </span>
+              </div>
+            </>
+          )}
+        </section>
+
         <section className="card">
           <h3>常规与数据源</h3>
           <label className="switch-row">
@@ -93,12 +236,12 @@ export function SettingsPage({ config, sourceLabel, saving, backends, probing, o
               <option value="simulated">模拟数据源（演示用，非真实数据）</option>
             </select>
           </label>
-          <div className="hint">当前生效数据源：{sourceLabel}。{switching && ' 正在切换…'}切换失败会自动保持原数据源，并提示具体原因。</div>
+          <div className="hint">当前生效数据源：{sourceLabel}。{switching && ' 正在切换…'}{config.general.dataSourcePinned ? '已手动指定，自动识别不会改动此项。' : '由自动识别管理，可在上方关闭自动配置。'}切换失败会自动保持原数据源，并提示具体原因。</div>
           <div className="notice">
             <strong>本机系统（推荐）：</strong>零依赖，开箱即用真实数据 —— CPU 占用与频率、内存占用来自操作系统，AMD 显卡的占用与核心/显存频率来自 ADL 驱动接口。读不到的指标（如 AMD 核显温度、帧率）会显示 <code>--</code>，不会用假数据填充。
           </div>
           <div className="notice">
-            <strong>NVIDIA NVML：</strong>读取 NVIDIA 驱动的真实 GPU 温度 / 占用 / 功耗 / 频率 / 风扇；CPU 与 FPS 仍为模拟基线（后续可叠加 LHM）。无需管理员权限，只读安全。
+            <strong>NVIDIA NVML：</strong>读取 NVIDIA 驱动的真实 GPU 温度 / 占用 / 功耗 / 频率 / 风扇；CPU 占用、频率与内存同样来自操作系统计数器，全部为真实值。无需管理员权限，只读安全。
           </div>
           <div className="notice">
             <strong>LibreHardwareMonitor（LHM）：</strong>可读取 CPU/GPU 真实传感器，需要三个前置条件 —— ① 本机已安装 LHM；② 以管理员身份运行 LHM；③ 在 Options 中开启 WMI 支持（不同版本入口略有差异）。三者缺一都会连接失败，错误提示会指出具体缺哪一项。

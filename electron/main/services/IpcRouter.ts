@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain } from 'electron'
 import { IPC } from '../../shared/ipc-channels'
 import type { AppConfig, FanCurve, ToastLevel } from '../../shared/types'
 import type { OverlayWindow } from '../windows/OverlayWindow'
+import type { AutoConfigService } from './AutoConfigService'
 import type { ConfigService } from './ConfigService'
 import type { HardwareService } from './HardwareService'
 import type { TuningService } from './TuningService'
@@ -10,6 +11,7 @@ interface RouterDeps {
   config: ConfigService
   hardware: HardwareService
   tuning: TuningService
+  autoConfig: AutoConfigService
   overlay: OverlayWindow
   notify: (level: ToastLevel, title: string, detail?: string) => void
   /** 托盘是否可用且用户允许驻留 */
@@ -17,7 +19,7 @@ interface RouterDeps {
 }
 
 /** 集中注册所有 IPC 通道，渲染层只能通过 preload 暴露的 API 访问 */
-export function registerIpc({ config, hardware, tuning, overlay, notify, canStayInTray }: RouterDeps): void {
+export function registerIpc({ config, hardware, tuning, autoConfig, overlay, notify, canStayInTray }: RouterDeps): void {
   ipcMain.handle(IPC.CONFIG_GET, () => config.get())
   ipcMain.handle(IPC.CONFIG_UPDATE, (_event, patch: unknown) => {
     try {
@@ -37,6 +39,12 @@ export function registerIpc({ config, hardware, tuning, overlay, notify, canStay
   ipcMain.handle(IPC.HW_SNAPSHOT, () => hardware.snapshot())
   ipcMain.handle(IPC.HW_HISTORY, () => hardware.history())
   ipcMain.handle(IPC.HW_SWITCH_SOURCE, (_event, id: string) => hardware.switchSource(id))
+  ipcMain.handle(IPC.AUTO_PROFILE_GET, () => autoConfig.getLastReport())
+  ipcMain.handle(IPC.AUTO_CONFIGURE_RUN, async () => {
+    const report = await autoConfig.run(true)
+    notify(report.ok ? 'success' : 'warning', '硬件识别完成', report.message)
+    return report
+  })
 
   ipcMain.handle(IPC.FAN_APPLY, (_event, curve: FanCurve, confirmed?: boolean) => tuning.applyFanCurve(curve, Boolean(confirmed)))
   ipcMain.handle(IPC.PROFILE_APPLY, (_event, id: string, confirmed?: boolean) => tuning.applyProfile(id, Boolean(confirmed)))

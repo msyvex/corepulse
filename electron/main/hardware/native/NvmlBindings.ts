@@ -98,7 +98,12 @@ export class NvmlBindings {
           loadError = error instanceof Error ? error.message : String(error)
         }
       }
-      if (!loaded) throw new Error(`无法加载 nvml.dll：${loadError}`)
+      if (!loaded) {
+        // 原始 koffi 报错（英文 + 系统消息）对用户没有意义，转成可操作的结论
+        throw new Error(/shared library|找不到|not found|cannot open/i.test(loadError)
+          ? '未找到 nvml.dll：本机未安装 NVIDIA 显卡或驱动，无需使用 NVML 数据源'
+          : `无法加载 nvml.dll：${loadError}`)
+      }
       this.lib = loaded
 
       // 注册结构体类型（后续函数签名按名称引用）

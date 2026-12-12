@@ -8,6 +8,12 @@ export const IPC = {
   HW_HISTORY: 'hw:history',
   HW_METRICS: 'hw:metrics',
   HW_SWITCH_SOURCE: 'hw:switchSource',
+  /** 读取最近一次硬件识别结果 */
+  AUTO_PROFILE_GET: 'auto:profileGet',
+  /** 立即重新识别并应用自动配置 */
+  AUTO_CONFIGURE_RUN: 'auto:configureRun',
+  /** 主进程完成自动配置后推送报告 */
+  AUTO_PROFILE: 'auto:profile',
 
   TOAST: 'app:toast',
   TUNING_STATE: 'tuning:state',

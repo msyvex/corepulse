@@ -3,6 +3,7 @@ import { IPC } from '../shared/ipc-channels'
 import type { CorePulseApi } from '../shared/api'
 import type {
   AppConfig,
+  AutoConfigReport,
   BackendStatus,
   ConfigUpdateResult,
   FanCurve,
@@ -40,6 +41,9 @@ const api: CorePulseApi = {
   probeBackends: () => invoke<BackendStatus[]>(IPC.BACKEND_PROBE),
   rollbackTuning: () => invoke<TuningResult>(IPC.TUNING_ROLLBACK),
   switchDataSource: (id: string) => invoke<{ ok: boolean; source: string; message: string }>(IPC.HW_SWITCH_SOURCE, id),
+  getSystemProfile: () => invoke<AutoConfigReport | null>(IPC.AUTO_PROFILE_GET),
+  runAutoConfig: () => invoke<AutoConfigReport>(IPC.AUTO_CONFIGURE_RUN),
+  onAutoProfile: (callback) => subscribe<AutoConfigReport>(IPC.AUTO_PROFILE, callback),
   minimize: () => ipcRenderer.send(IPC.APP_MINIMIZE),
   close: () => ipcRenderer.send(IPC.APP_CLOSE)
 }

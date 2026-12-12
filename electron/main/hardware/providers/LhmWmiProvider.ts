@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import type { HardwareSnapshot, MetricKey } from '../../../shared/types'
 import { logger } from '../../utils/logger'
 import type { HardwareProvider } from '../provider'
-import { SimulatedProvider } from './SimulatedProvider'
+import { CpuSampler } from '../native/CpuSampler'
 
 const execFileAsync = promisify(execFile)
 
@@ -90,26 +90,31 @@ export class LhmWmiProvider implements HardwareProvider {
   readonly id = 'lhm'
   readonly name = 'LibreHardwareMonitor（WMI 真实传感器）'
 
-  private readonly baseline = new SimulatedProvider()
+  private readonly cpu = new CpuSampler()
   private ready = false
   /** 失败退避：避免 WMI 不可用时每秒都拉起 PowerShell 进程 */
   private cooldownUntil = 0
   private lastError = ''
 
   async start(): Promise<void> {
-    await this.baseline.start()
+    this.cpu.reset()
     const sensors = await this.querySensors(true)
     this.ready = true
     logger.info('LibreHardwareMonitor WMI 探测成功，传感器数量:', sensors.length)
   }
 
   async stop(): Promise<void> {
-    await this.baseline.stop()
+    this.ready = false
   }
 
   async read(): Promise<HardwareSnapshot> {
     if (!this.ready) await this.start()
-    const base = await this.baseline.read()
+    const cpu = this.cpu.read()
+    const values: Partial<Record<MetricKey, number>> = {
+      cpuLoad: cpu.cpuLoad,
+      cpuClock: cpu.cpuClock,
+      ramUsed: cpu.ramUsed
+    }
     const sensors = await this.querySensors(false)
     const pick = (predicate: (s: LhmSensor) => boolean): number | null => {
       const found = sensors.find(predicate)
@@ -119,7 +124,7 @@ export class LhmWmiProvider implements HardwareProvider {
     // identifier 形如 /cpu/0/temperature/0、/gpu-nvidia/0/load/0
     const set = (key: MetricKey, value: number | null, digits = 1): void => {
       if (value !== null && Number.isFinite(value)) {
-        base.values[key] = Math.round(value * 10 ** digits) / 10 ** digits
+        values[key] = Math.round(value * 10 ** digits) / 10 ** digits
       }
     }
 
@@ -139,7 +144,7 @@ export class LhmWmiProvider implements HardwareProvider {
     set('gpuFan', pick((s) => s.SensorType === 'Fan' && /gpu/i.test(s.Identifier) && /fan/i.test(s.Name)))
     set('gpuClock', pick((s) => s.SensorType === 'Clock' && /gpu/i.test(s.Identifier) && /core/i.test(s.Name)), 0)
 
-    return { ...base, source: this.id }
+    return { t: Date.now(), source: this.id, values }
   }
 
   /**

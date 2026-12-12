@@ -1,8 +1,10 @@
 import { app, BrowserWindow } from 'electron'
+import path from 'node:path'
 import { IPC } from '../shared/ipc-channels'
 import type { AppConfig, ToastLevel, ToastMessage } from '../shared/types'
 import { logger } from './utils/logger'
 import { ConfigService } from './services/ConfigService'
+import { AutoConfigService } from './services/AutoConfigService'
 import { HardwareService } from './services/HardwareService'
 import { HotkeyService } from './services/HotkeyService'
 import { registerIpc } from './services/IpcRouter'
@@ -16,6 +18,7 @@ let overlay: OverlayWindow | null = null
 let hotkeys: HotkeyService | null = null
 let hardware: HardwareService | null = null
 let tuningService: TuningService | null = null
+let autoConfigService: AutoConfigService | null = null
 let configService: ConfigService | null = null
 let tray: TrayService | null = null
 let isQuitting = false
@@ -83,6 +86,14 @@ const quitApp = (): void => {
 
 app.setName('CorePulse')
 
+/**
+ * 打包版在 Windows 上是 GUI 进程，stdout 可能不存在或被调用方关闭；
+ * 写入时报 EPIPE 会变成未捕获异常直接杀掉主进程，这里统一吞掉。
+ */
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on?.('error', () => undefined)
+}
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
@@ -92,10 +103,13 @@ if (!gotLock) {
 
   void app.whenReady().then(() => {
     isQuitting = false
+    logger.attachFile(path.join(app.getPath('userData'), 'logs', 'corepulse.log'))
     const config = new ConfigService()
     configService = config
     hardware = new HardwareService(config, (title, detail) => toast('error', title, detail))
-    const tuning = new TuningService(config, hardware, toast)
+    const autoConfig = new AutoConfigService(config, hardware, (title, detail) => toast('warning', title, detail))
+    autoConfigService = autoConfig
+    const tuning = new TuningService(config, hardware, toast, () => autoConfig.getProfile())
     tuningService = tuning
 
     if (config.migratedFromDemo) {
@@ -107,7 +121,7 @@ if (!gotLock) {
     }
 
     overlay = new OverlayWindow(config.get())
-    registerIpc({ config, hardware, tuning, overlay, notify: toast, canStayInTray })
+    registerIpc({ config, hardware, tuning, autoConfig, overlay, notify: toast, canStayInTray })
 
     try {
       tray = new TrayService({
@@ -183,6 +197,23 @@ if (!gotLock) {
     hotkeys.apply(config.get().hotkeys)
 
     hardware.start()
+
+    // 每次启动自动识别本机硬件并按结果自动配置（异步执行，不阻塞首屏）
+    void autoConfig.run().then((report) => {
+      mainWindow?.send(IPC.AUTO_PROFILE, report)
+      if (!report.ok) {
+        toast('warning', '硬件自动识别未完成', report.message)
+        return
+      }
+      if (report.changes.length > 0) {
+        const detail = report.changes.map((c) => `${c.label}：${c.from} → ${c.to}`).join('；')
+        toast('success', '已按本机硬件自动配置', detail)
+      } else {
+        logger.info('硬件识别：', report.message)
+      }
+    }).catch((error) => {
+      logger.error('硬件自动识别失败:', error)
+    })
   })
 
   app.on('window-all-closed', () => {

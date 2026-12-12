@@ -5,6 +5,7 @@ import { useTelemetry } from './hooks/useTelemetry'
 import { useToasts } from './hooks/useToasts'
 import { useTuningState } from './hooks/useTuningState'
 import { useBackends } from './hooks/useBackends'
+import { useAutoConfig } from './hooks/useAutoConfig'
 import { Dashboard } from './components/dashboard/Dashboard'
 import { PanelsPage } from './components/panels/PanelsPage'
 import { FanCurvePage } from './components/tuning/FanCurvePage'
@@ -41,6 +42,7 @@ export default function App() {
   const { toasts, dismiss } = useToasts(config?.general.showNotifications ?? true)
   const tuning = useTuningState()
   const { backends, probing } = useBackends()
+  const { report: autoReport, running: autoRunning, rerun: runAutoConfig } = useAutoConfig()
 
   useEffect(() => {
     if (latest?.stress !== undefined) setStress(latest.stress)
@@ -88,7 +90,7 @@ export default function App() {
             </button>
           ))}
           <div className="sidebar-foot">
-            <div>版本 0.5.0</div>
+            <div>版本 0.6.0</div>
             <div>{sourceLabelFor(latest?.source)} · {config.tuning.mode === 'hardware' ? '硬件模式' : '安全模式'}</div>
           </div>
         </aside>
@@ -123,6 +125,7 @@ export default function App() {
             <SettingsPage
               config={config} saving={saving} onSave={savePatch} onReset={reset}
               backends={backends} probing={probing}
+              autoReport={autoReport} autoRunning={autoRunning} onAutoConfigure={runAutoConfig}
               onSwitchSource={async (id) => window.api.switchDataSource(id)}
               sourceLabel={sourceLabelFor(latest?.source)}
             />

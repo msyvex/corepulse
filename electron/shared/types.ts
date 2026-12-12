@@ -93,6 +93,16 @@ export interface AppConfig {
     historySize: number
     /** 配置结构版本，用于升级时的自动迁移（v2 起默认真实数据源） */
     configVersion: number
+    /** 每次启动自动识别本机硬件并自动配置（数据源 / 阈值 / 面板 / 风扇曲线） */
+    autoConfigure: boolean
+    /** 用户在设置页手动指定过数据源：自动配置不再改动 dataSource，其余项照常自动 */
+    dataSourcePinned: boolean
+    /** 上次自动配置时的硬件指纹（CPU+GPU+内存+系统），指纹变化即重新配置 */
+    autoConfigFingerprint: string
+    /** 上次自动配置时间戳 */
+    autoConfigAppliedAt: number
+    /** 上次自动配置实测可读的指标签名，用于仅在能力变化时重排面板 */
+    autoMetricsKey: string
   }
   tuning: TuningConfig
   dashboard: { panels: DashboardPanel[] }
@@ -186,4 +196,62 @@ export interface ConfigUpdateResult {
   ok: boolean
   config: AppConfig
   error?: string
+}
+
+/** GPU 档位：决定安全阈值与风扇曲线的自动取值 */
+export type GpuTier = 'entry' | 'mainstream' | 'high' | 'flagship' | 'unknown'
+
+/** 本机硬件自动识别结果 */
+export interface SystemProfile {
+  /** CPU + GPU + 内存 + 系统版本 的稳定指纹，硬件变化即变化 */
+  fingerprint: string
+  detectedAt: number
+  cpu: {
+    name: string
+    vendor: 'amd' | 'intel' | 'other'
+    cores: number
+    threads: number
+    /** 标称最大频率（GHz），读不到为 0 */
+    maxClockGHz: number
+    /** 低功耗移动平台（U/H/P 后缀），影响采样间隔与默认阈值 */
+    mobile: boolean
+  }
+  gpu: {
+    name: string
+    vendor: 'nvidia' | 'amd' | 'intel' | 'other'
+    /** 核显（Intel UHD/Iris、AMD Radeon Graphics 等） */
+    integrated: boolean
+    /** 显存（GB），未知为 0 */
+    vramGB: number
+    tier: GpuTier
+    driverVersion: string
+  }
+  ramGB: number
+  displays: number
+  os: string
+  /** 后端探测结果（真实可用性，不是猜测） */
+  backends: { id: string; name: string; available: boolean; reason: string }[]
+  /** 自动配置选择的数据源 */
+  recommendedSource: DataSourceId
+  /** 选择该数据源的一句话依据 */
+  reason: string
+  /** 实测能读到的指标（真实采样，非模拟） */
+  readableMetrics: MetricKey[]
+  /** 读不到的关键指标 + 解锁建议 */
+  hints: string[]
+}
+
+/** 一条自动配置变更（用于界面展示「本次自动改了什么」） */
+export interface AutoConfigChange {
+  label: string
+  from: string
+  to: string
+}
+
+export interface AutoConfigReport {
+  ok: boolean
+  message: string
+  profile: SystemProfile
+  changes: AutoConfigChange[]
+  appliedAt: number
 }

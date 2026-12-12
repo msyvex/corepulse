@@ -1,4 +1,5 @@
-import type { HardwareSnapshot } from '../../shared/types'
+import type { HardwareSnapshot, MetricKey } from '../../shared/types'
+import { METRIC_KEYS } from '../../shared/types'
 import { ProviderRegistry } from '../hardware/ProviderRegistry'
 import type { HardwareProvider } from '../hardware/provider'
 import { logger } from '../utils/logger'
@@ -112,6 +113,57 @@ export class HardwareService {
     return this.provider.name
   }
 
+  /** 当前生效的数据源 id（自动配置据此判断是否需要切换） */
+  get sourceId(): string {
+    return this.provider.id
+  }
+
+  /**
+   * 实测某个数据源到底能读到哪些指标。
+   *
+   * 用途是「自动识别」：面板与覆盖层只展示真实读得到的指标，读不到的显示 -- 而不是假值。
+   * - 目标就是当前数据源时，直接对运行中的实例采样，避免重复初始化驱动（ADL 尤其不能再建一次）。
+   * - 其他数据源临时实例化，采样后立即释放；失败返回空集合，由调用方决定回退。
+   */
+  async probeMetrics(id: string): Promise<MetricKey[]> {
+    const keys = new Set<MetricKey>()
+    const collect = (snapshot: HardwareSnapshot): void => {
+      for (const key of METRIC_KEYS) {
+        const value = snapshot.values[key]
+        if (typeof value === 'number' && Number.isFinite(value)) keys.add(key)
+      }
+    }
+
+    if (id === this.provider.id) {
+      collect(this.snapshot())
+      for (let i = 0; i < 2; i++) {
+        await delay(400)
+        try {
+          collect(await this.provider.read())
+        } catch {
+          break
+        }
+      }
+      return METRIC_KEYS.filter((key) => keys.has(key))
+    }
+
+    if (!this.registry.has(id)) return []
+
+    const temp = this.registry.create(id)
+    try {
+      await temp.start()
+      for (let i = 0; i < 2; i++) {
+        await delay(350)
+        collect(await temp.read())
+      }
+    } catch (error) {
+      logger.warn(`数据源「${id}」能力探测失败:`, error instanceof Error ? error.message : String(error))
+    } finally {
+      await temp.stop().catch(() => undefined)
+    }
+    return METRIC_KEYS.filter((key) => keys.has(key))
+  }
+
   registerProvider(id: string, factory: () => HardwareProvider): void {
     this.registry.register(id, factory)
   }
@@ -162,4 +214,8 @@ function emptySnapshot(source: string): HardwareSnapshot {
 /** 去掉末尾标点，拼接提示语时不会出现「。。」 */
 function stripTrailingPunctuation(text: string): string {
   return text.replace(/[\s。．.！!？?，,；;]+$/u, '')
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }

@@ -33,6 +33,12 @@
    - 无系统托盘的环境在 `TrayService` 构造失败时降级为普通窗口退出模式，避免留下无法退出的后台进程。
 8. **开机自启**：打包版通过 `app.setLoginItemSettings({ openAtLogin, path: app.getPath('exe'), args: ['--startup'] })`；检测到 `wasOpenedAtLogin` 或 `--startup` 时主窗口直接 `hide()`，不闪现。开发模式跳过写入，防止把 electron.exe 注册为启动项。
 9. **信息浮窗可关闭**：`general.showNotifications=false` 时主进程 `toast()` 只写日志不广播，渲染层 hook 也同步清空并忽略推送；错误提示不会因此需要用户额外处理，日志仍可追溯。
+10. **自动识别先于配置**：启动后 `AutoConfigService` 异步执行「识别 → 实测采样 → 写配置」，写配置走 `ConfigService.update`，再由既有 `config.onChange` 联动切换数据源与覆盖层，避免出现第二条切换路径。
+    - 识别（`hardware/SystemProfiler.ts`）全部只读：CIM 取 CPU/显卡/内存/显示器，NVML 实际初始化结果与 `atiadlxx.dll` 存在性判断驱动能力，LHM 以 WMI 命名空间是否可查判断。
+    - 能力验证（`HardwareService.probeMetrics`）真实采样两次确认读到数据；目标就是当前数据源时复用运行中实例，避免重复初始化 ADL。
+    - 幂等性：`general.autoConfigFingerprint` 记录硬件指纹，指纹不变不覆盖安全阈值与风扇曲线；`autoMetricsKey` 记录指标能力签名，签名不变不重排用户面板。用户手动指定数据源后 `dataSourcePinned=true`，自动配置不再改动该项。
+    - 安全底线：自动配置只选后端（`tuning.backend`），**从不**把 `tuning.mode` 切成 `hardware`。
+11. **不伪造指标**：`HardwareSnapshot.values` 为 `Partial<Record<MetricKey, number>>`，读不到即缺字段；`nvml`/`lhm` 数据源共用操作系统级 CPU 采样（`native/CpuSampler.ts`），不再用模拟基线补齐，帧率始终留空。
 
 ## 4. 配置模型
 
@@ -40,7 +46,7 @@
 
 主要分组：
 
-- `general`：语言、启动最小化、开机自启、关闭到托盘、信息浮窗开关、采样间隔、数据源、演示模式、历史长度
+- `general`：语言、启动最小化、开机自启、关闭到托盘、信息浮窗开关、采样间隔、数据源、演示模式、历史长度，以及自动配置状态（`autoConfigure` / `dataSourcePinned` / `autoConfigFingerprint` / `autoConfigAppliedAt` / `autoMetricsKey`）
 - `dashboard.panels`：面板数组（数据项、标题、样式、宽度）
 - `overlay`：显隐、坐标、透明度、缩放、穿透、布局、显示指标
 - `hotkeys`：四个全局快捷键

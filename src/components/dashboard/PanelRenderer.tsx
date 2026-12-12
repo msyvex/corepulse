@@ -12,11 +12,19 @@ interface PanelRendererProps {
 
 export function PanelRenderer({ panel, latest, history }: PanelRendererProps) {
   const meta = METRICS[panel.metric]
-  const value = latest?.values[panel.metric] ?? 0
-  const color = statusColor(meta, value)
+  const raw = latest?.values[panel.metric]
+  const hasValue = raw !== undefined && Number.isFinite(raw)
+  const value = hasValue ? (raw as number) : 0
+  const color = hasValue ? statusColor(meta, value) : 'rgba(148,163,184,0.7)'
   const accent = fillColor(panel.metric)
-  const series = history.map((item) => item.values[panel.metric] ?? 0)
-  const ratio = Math.max(0, Math.min(1, (value - meta.min) / Math.max(meta.max - meta.min, 0.001)))
+  /**
+   * 趋势线只画真实读到的点：读不到时不留 0 值，
+   * 否则会出现「温度一直是 0°C」这种看起来像真的假曲线。
+   */
+  const series = history
+    .map((item) => item.values[panel.metric])
+    .filter((item): item is number => typeof item === 'number' && Number.isFinite(item))
+  const ratio = hasValue ? Math.max(0, Math.min(1, (value - meta.min) / Math.max(meta.max - meta.min, 0.001))) : 0
 
   return (
     <article className={`panel panel-${panel.style} span-${panel.span}`}>
@@ -25,7 +33,14 @@ export function PanelRenderer({ panel, latest, history }: PanelRendererProps) {
         <span className="panel-tag" style={{ color: accent }}>{meta.short}</span>
       </header>
 
-      {panel.style === 'gauge' && (
+      {!hasValue && (
+        <div className="panel-missing">
+          <span className="missing-value">--</span>
+          <span className="missing-hint">当前数据源读不到该指标</span>
+        </div>
+      )}
+
+      {hasValue && panel.style === 'gauge' && (
         <div className="panel-gauge">
           <Gauge value={value} min={meta.min} max={meta.max} color={color} />
           <div className="panel-gauge-meta">
@@ -35,30 +50,30 @@ export function PanelRenderer({ panel, latest, history }: PanelRendererProps) {
         </div>
       )}
 
-      {panel.style === 'number' && (
+      {hasValue && panel.style === 'number' && (
         <div className="panel-number">
           <div className="big-value" style={{ color }}>
-            {formatValue(panel.metric, latest?.values[panel.metric])}
+            {formatValue(panel.metric, raw)}
             <span className="big-unit">{meta.unit}</span>
           </div>
           <Sparkline values={series.slice(-60)} color={accent} min={meta.min} max={meta.max} height={54} />
         </div>
       )}
 
-      {panel.style === 'bar' && (
+      {hasValue && panel.style === 'bar' && (
         <div className="panel-bar-wrap">
           <div className="bar-value" style={{ color }}>
-            {formatValue(panel.metric, latest?.values[panel.metric])}<span className="bar-unit">{meta.unit}</span>
+            {formatValue(panel.metric, raw)}<span className="bar-unit">{meta.unit}</span>
           </div>
           <div className="bar-track"><div className="bar-fill" style={{ width: `${ratio * 100}%`, background: color }} /></div>
           <div className="bar-scale"><span>{meta.min}</span><span>{meta.max}{meta.unit}</span></div>
         </div>
       )}
 
-      {panel.style === 'spark' && (
+      {hasValue && panel.style === 'spark' && (
         <div className="panel-spark">
           <div className="spark-value" style={{ color }}>
-            {formatValue(panel.metric, latest?.values[panel.metric])}<span className="spark-unit">{meta.unit}</span>
+            {formatValue(panel.metric, raw)}<span className="spark-unit">{meta.unit}</span>
           </div>
           <Sparkline values={series.slice(-60)} color={accent} min={meta.min} max={meta.max} height={46} />
         </div>

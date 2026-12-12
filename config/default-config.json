@@ -10,7 +10,12 @@
     "dataSource": "native",
     "demoMode": true,
     "historySize": 90,
-    "configVersion": 2
+    "configVersion": 2,
+    "autoConfigure": true,
+    "dataSourcePinned": false,
+    "autoConfigFingerprint": "",
+    "autoConfigAppliedAt": 0,
+    "autoMetricsKey": ""
   },
   "dashboard": {
     "panels": [

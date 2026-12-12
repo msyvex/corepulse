@@ -4,6 +4,7 @@
 
 面向游戏场景的桌面硬件监控与调校中心。参考 [MSI Afterburner](https://www.msi.com/Landing/afterburner) 的监控/调校思路与 [Pavise-Game](https://github.com/dulaiduwang003/Pavise-Game) 的游戏内叠加思路，提供：
 
+- **自动识别与自动配置**：每次启动读取本机 CPU/显卡/内存/显示器与驱动能力，自动选定数据源、安全阈值、风扇曲线与面板布局（硬件变化才重设，不覆盖手调）
 - **实时硬件监控**：帧率、帧生成时间、CPU/GPU 温度、占用、功耗、频率、风扇、显存、内存等
 - **游戏内覆盖层**：无边框、透明、置顶、默认鼠标穿透的轻量信息条
 - **自定义数据面板**：增删/排序卡片，切换大数字、仪表、进度条、趋势图四种样式
@@ -12,7 +13,7 @@
 - **常驻托盘与开机自启**：关闭/最小化隐藏到托盘、单击托盘恢复、托盘菜单退出、随 Windows 登录静默启动
 - **异常提示**：快捷键冲突、配置写盘失败、数据源不可用、采样连续失败、参数越界等（可一键关闭浮窗）
 
-> **默认数据源是真实硬件**：v0.5 起默认使用「本机系统」数据源 —— CPU 占用/频率、内存占用、AMD GPU 占用/频率均为真实读数（零依赖）。旧配置在升级时会被自动迁移到该数据源。温度类指标仅在驱动或 LibreHardwareMonitor 上报时才显示，读不到就显示 `--`，不会用假数据填充。**不刷写固件 / VBIOS**。详见「功能边界」与 `docs/BOUNDARIES_AND_EXTENSIONS.md`。
+> **默认数据源是真实硬件，且由自动识别决定**：v0.6 起每次启动都会识别本机硬件（只读、零安装，约 2 秒），并用实测采样验证数据源真的读得到数据，再按显卡档位自动配置阈值与风扇曲线。温度类指标仅在驱动或 LibreHardwareMonitor 上报时显示，读不到就显示 `--`，**不会用假数据填充**；`nvml` / `lhm` 数据源也不再混入模拟基线。**不刷写固件 / VBIOS**。详见「功能边界」与 `docs/BOUNDARIES_AND_EXTENSIONS.md`。
 
 ---
 
@@ -30,13 +31,13 @@ npm run preview    # 预览构建产物
 npm run dist       # 打包 Windows exe（先构建，再生成安装包 + 便携版）
 ```
 
-### Windows 打包产物（`release-v7/`）
+### Windows 打包产物（`release-v9/`）
 
 | 文件 | 说明 |
 | --- | --- |
-| `CorePulse-0.4.1-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
-| `CorePulse-0.4.1-portable.exe` | 免安装便携版，双击即可运行 |
-| `CorePulse-0.4.1-x64.exe.blockmap` | 增量更新用的块映射 |
+| `CorePulse-0.6.0-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
+| `CorePulse-0.6.0-portable.exe` | 免安装便携版，双击即可运行 |
+| `CorePulse-0.6.0-x64.exe.blockmap` | 增量更新用的块映射 |
 | `win-unpacked/CorePulse.exe` | 未压缩目录，便于调试（打包中断时可能不完整） |
 
 > 若二次打包时环境阻止清理旧目录，可修改 `package.json` 的 `build.directories.output`（如改为 `release-v7`）后再打包；也可用 `electron-builder --win portable --config.directories.output=release-v6` 单独补某个目标。
@@ -63,7 +64,7 @@ GITHUB_TOKEN=<你的 PAT> node scripts/publish-github.mjs
 
 打包未配置代码签名证书，Windows 首次运行可能弹出 SmartScreen 提示，选择「更多信息 → 仍要运行」即可。打包脚本使用国内镜像下载 NSIS/7zip 资源；若在离线环境打包，需预先缓存 electron-builder binaries。
 
-首次启动后，主界面「实时仪表盘」会立即出现模拟数据；点击 Hero 区域的「隐藏覆盖层 / 显示覆盖层」可验证游戏内覆盖层（透明置顶窗口，默认鼠标穿透）。
+首次启动后约 2 秒完成硬件识别，仪表盘会按实测可读指标自动排布（读不到的项不会用假数据占位）；设置页顶部可查看识别结果、可读指标与解锁建议。点击 Hero 区域的「隐藏覆盖层 / 显示覆盖层」可验证游戏内覆盖层（透明置顶窗口，默认鼠标穿透）。
 
 > **在 WorkBuddy 内置终端中启动**时，终端可能继承 `ELECTRON_RUN_AS_NODE=1`，导致 Electron 以 Node 模式启动并报 `electron.app is undefined`。请用 `env -u ELECTRON_RUN_AS_NODE npm run dev` 启动；若 Electron 二进制下载卡在 GitHub，可先执行 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electron/install.js`。
 
@@ -136,7 +137,9 @@ GITHUB_TOKEN=<你的 PAT> node scripts/publish-github.mjs
 | --- | --- | --- |
 | 应用入口 | `electron/main/index.ts` | 单实例锁、窗口创建、服务装配、配置变更联动、事件广播 |
 | 配置服务 | `services/ConfigService.ts` | 默认值合并、深合并补丁、临时文件+rename 原子写、变更订阅 |
-| 硬件服务 | `services/HardwareService.ts` | 定时采样、历史环形缓冲、失败退避提示、压力模式 |
+| 硬件服务 | `services/HardwareService.ts` | 定时采样、历史环形缓冲、失败退避提示、压力模式、指标能力实测（`probeMetrics`） |
+| 硬件识别 | `hardware/SystemProfiler.ts` | CIM + NVML/ADL/LHM 探测，输出 CPU/GPU/内存/后端能力与硬件指纹 |
+| 自动配置 | `services/AutoConfigService.ts` | 按指纹与实测能力推导数据源、阈值、风扇曲线、采样间隔、面板与覆盖层指标 |
 | 数据源抽象 | `hardware/provider.ts` + `ProviderRegistry.ts` | 统一 `HardwareProvider` 接口，工厂注册，缺源自动回退 |
 | 本机数据源（默认） | `providers/NativeProvider.ts` + `native/AdlBindings.ts` | 零依赖：os 读 CPU/内存，AMD ADL 读真实 GPU 占用/频率 |
 | 模拟数据源 | `hardware/providers/SimulatedProvider.ts` | 演示用，生成拟真数据（非真实读数） |

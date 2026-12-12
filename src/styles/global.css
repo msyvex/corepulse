@@ -248,3 +248,25 @@ input[type="checkbox"] { width: 34px; height: 18px; accent-color: var(--cyan); }
   .fan-layout, .oc-grid, .settings-grid { grid-template-columns: 1fr; }
   .row-fields { grid-template-columns: 1fr 1fr; }
 }
+
+/* 硬件自动识别卡片 */
+.card-wide { grid-column: 1 / -1; }
+.profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.profile-item { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1px solid #1d2634; border-radius: 8px; background: rgba(255,255,255,0.015); min-width: 0; }
+.profile-key { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.profile-val { font-size: 13px; font-weight: 600; color: #d5deeb; overflow-wrap: anywhere; }
+.profile-sub { font-size: 11px; line-height: 1.5; color: var(--muted); }
+.metric-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.metric-chip { font-size: 11px; padding: 3px 9px; border-radius: 11px; border: 1px solid #1d2634; color: var(--muted); }
+.metric-chip.on { color: var(--green); border-color: rgba(52,211,153,0.35); background: rgba(52,211,153,0.08); }
+.metric-chip.off { color: #7c8a9d; border-style: dashed; }
+.hint-list { margin: 6px 0 0; padding-left: 18px; font-size: 11px; line-height: 1.7; }
+.auto-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.auto-stamp { margin-left: auto; }
+.backend-list.compact { margin-top: 12px; }
+.backend-badge { white-space: nowrap; flex: none; }
+
+/* 读不到的指标：显示 -- 而不是 0 */
+.panel-missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 74px; }
+.missing-value { font-size: 26px; font-weight: 600; color: #6b7a90; letter-spacing: 0.04em; }
+.missing-hint { font-size: 10px; color: #55637a; }

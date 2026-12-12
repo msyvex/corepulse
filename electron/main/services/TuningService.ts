@@ -36,7 +36,9 @@ export class TuningService {
   constructor(
     private readonly config: ConfigService,
     private readonly hardware: HardwareService,
-    private readonly notify: (level: ToastLevel, title: string, detail?: string) => void
+    private readonly notify: (level: ToastLevel, title: string, detail?: string) => void,
+    /** 由自动识别提供的硬件档案：用于把「DLL 加载失败」翻译成「本机是 A 卡」这类可读结论 */
+    private readonly getProfile: () => import('../../shared/types').SystemProfile | null = () => null
   ) {
     this.state.overclock.activeProfileId = config.get().overclock.activeProfileId
     this.state.fan.enabled = config.get().fan.enabled
@@ -72,7 +74,23 @@ export class TuningService {
 
   /** 探测所有调校后端的能力与可用性 */
   probeBackends(): BackendStatus[] {
-    return [nvml.status()]
+    const status = nvml.status()
+    const profile = this.getProfile()
+    if (!profile) return [status]
+
+    // 本机没有 NVIDIA 显卡时，NVML 的「DLL 加载失败」对用户毫无意义，替换成可读结论
+    const gpuName = profile.gpu.name || '未检测到 NVIDIA 显卡'
+    if (profile.gpu.vendor !== 'nvidia') {
+      return [{
+        ...status,
+        available: false,
+        reason: `本机显卡为 ${gpuName}，不适用 NVIDIA NVML；调校后端保持关闭，监控仍为真实数据`
+      }]
+    }
+    if (status.available) {
+      return [{ ...status, reason: `驱动已就绪：${gpuName}` }]
+    }
+    return [{ ...status, reason: `NVML 不可用（${status.reason}）。请更新 NVIDIA 驱动后重试` }]
   }
 
   /** 应用前选择后端；返回 null 表示被拦截（已发送通知） */

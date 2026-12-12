@@ -1,5 +1,6 @@
 import type {
   AppConfig,
+  AutoConfigReport,
   BackendStatus,
   ConfigUpdateResult,
   FanCurve,
@@ -31,6 +32,11 @@ export interface CorePulseApi {
   probeBackends(): Promise<BackendStatus[]>
   rollbackTuning(): Promise<TuningResult>
   switchDataSource(id: string): Promise<{ ok: boolean; source: string; message: string }>
+  /** 最近一次硬件自动识别与自动配置的结果（尚未识别时为 null） */
+  getSystemProfile(): Promise<AutoConfigReport | null>
+  /** 立即重新识别本机硬件并应用自动配置 */
+  runAutoConfig(): Promise<AutoConfigReport>
+  onAutoProfile(callback: (report: AutoConfigReport) => void): () => void
   minimize(): void
   close(): void
 }
