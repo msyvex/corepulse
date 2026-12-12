@@ -22,6 +22,8 @@ export const LHM_NO_SENSOR_MESSAGE =
 interface LhmProbe {
   ok: boolean
   data?: LhmSensor | LhmSensor[]
+  /** 因值是 NaN/Infinity 被跳过的传感器个数（仅用于日志） */
+  skipped?: number
   reason?: string
   id?: string
   code?: string
@@ -37,15 +39,22 @@ const PS_SCRIPT = [
   // 部分 LHM 版本只实现 DCOM 接口，CIM 查询会返回空集合，这里回退一次
   '  if ($items.Count -eq 0) { $items = @(Get-WmiObject -Namespace "root\\LibreHardwareMonitor" -Class Sensor -ErrorAction Stop) }',
   '  $result = @()',
+  '  $skipped = 0',
   '  foreach ($s in $items) {',
+  // LHM 里有些传感器（如未接的电压通道）读出来是 NaN，
+  // ConvertTo-Json 会原样输出 NaN —— 而 NaN 不是合法 JSON，JSON.parse 整段失败，
+  // 结果是「一个坏传感器拖垮全部读数」。这类值直接跳过，不当成 0 上报。
+  '    $v = 0.0',
+  '    try { $v = [double]$s.Value } catch { $skipped = $skipped + 1; continue }',
+  '    if ([double]::IsNaN($v) -or [double]::IsInfinity($v)) { $skipped = $skipped + 1; continue }',
   '    $result += [pscustomobject]@{',
   '      Name = [string]$s.Name',
   '      Identifier = [string]$s.Identifier',
   '      SensorType = [string]$s.SensorType',
-  '      Value = [double]$s.Value',
+  '      Value = $v',
   '    }',
   '  }',
-  '  @{ ok = $true; data = $result } | ConvertTo-Json -Compress -Depth 4',
+  '  @{ ok = $true; data = $result; skipped = $skipped } | ConvertTo-Json -Compress -Depth 4',
   '} catch {',
   '  @{',
   '    ok = $false',
@@ -111,7 +120,9 @@ function extractJson(raw: string): string {
   const start = text.indexOf('{')
   const end = text.lastIndexOf('}')
   if (start === -1 || end === -1 || end <= start) return ''
-  return text.slice(start, end + 1)
+  const body = text.slice(start, end + 1)
+  // 兜底：NaN / Infinity 不是合法 JSON，出现一个就会让整段解析失败
+  return body.replace(/(?<=[:\[,]\s*)-?(?:NaN|Infinity)(?=\s*[,\]}])/g, 'null')
 }
 
 /** WMI 不可用时的退避窗口与上次错误，模块级共享给所有调用方 */
@@ -182,37 +193,54 @@ export async function queryLhmSensors(strict = true): Promise<LhmSensor[]> {
 /**
  * 把 WMI 传感器映射成 CorePulse 指标。
  * identifier 形如 /amdcpu/0/temperature/2、/gpu-amd/0/load/0。
+ *
+ * 两条硬规则：
+ * - 只接受物理上合理的读数。LHM 未提权时温度/功耗会返回 0，把 0 当温度上报比显示 -- 更糟。
+ * - 优先选语义准确的传感器。例如 GPU 负载要取「GPU Core」，不能取「D3D Timer 0」这类计数器。
  */
 export function metricsFromSensors(sensors: LhmSensor[]): Partial<Record<MetricKey, number>> {
   const values: Partial<Record<MetricKey, number>> = {}
-  const pick = (predicate: (s: LhmSensor) => boolean): number | null => {
-    const found = sensors.find(predicate)
-    return found ? Number(found.Value) : null
+  const pick = (
+    predicate: (s: LhmSensor) => boolean,
+    min = -Infinity,
+    max = Infinity
+  ): number | null => {
+    for (const sensor of sensors) {
+      if (!predicate(sensor)) continue
+      // null / undefined / NaN 一律当作没有该读数，绝不当 0 上报
+      const value = Number(sensor.Value)
+      if (Number.isFinite(value) && value >= min && value <= max) return value
+    }
+    return null
   }
   const set = (key: MetricKey, value: number | null, digits = 1): void => {
     if (value !== null && Number.isFinite(value)) {
       values[key] = Math.round(value * 10 ** digits) / 10 ** digits
     }
   }
+  const isTemp = (s: LhmSensor): boolean => s.SensorType === 'Temperature'
+  const isCpu = (s: LhmSensor): boolean => /cpu/i.test(s.Identifier)
+  const isGpu = (s: LhmSensor): boolean => /gpu/i.test(s.Identifier)
 
-  set('cpuTemp', pick((s) => s.SensorType === 'Temperature' && /cpu/i.test(s.Identifier) && /package|total|tctl|tdie/i.test(s.Name))
-    ?? pick((s) => s.SensorType === 'Temperature' && /cpu/i.test(s.Identifier)))
-  set('cpuLoad', pick((s) => s.SensorType === 'Load' && /cpu/i.test(s.Identifier) && /total/i.test(s.Name))
-    ?? pick((s) => s.SensorType === 'Load' && /cpu/i.test(s.Identifier)))
-  set('cpuPower', pick((s) => s.SensorType === 'Power' && /cpu/i.test(s.Identifier) && /package/i.test(s.Name))
-    ?? pick((s) => s.SensorType === 'Power' && /cpu/i.test(s.Identifier)))
-  set('cpuClock', pick((s) => s.SensorType === 'Clock' && /cpu/i.test(s.Identifier) && /core #0/i.test(s.Name)), 2)
+  // 温度：0°C 及以下视为「读不到」（多半是没提权），不显示成真实温度
+  set('cpuTemp', pick((s) => isTemp(s) && isCpu(s) && /package|total|tctl|tdie/i.test(s.Name), 1, 150)
+    ?? pick((s) => isTemp(s) && isCpu(s) && !/#\d/.test(s.Name), 1, 150))
+  set('cpuLoad', pick((s) => s.SensorType === 'Load' && isCpu(s) && /^CPU Total$/i.test(s.Name), 0, 100)
+    ?? pick((s) => s.SensorType === 'Load' && isCpu(s) && /total/i.test(s.Name), 0, 100))
+  set('cpuPower', pick((s) => s.SensorType === 'Power' && isCpu(s) && /package/i.test(s.Name), 0.5, 1000))
+  set('cpuClock', pick((s) => s.SensorType === 'Clock' && isCpu(s) && /core #0/i.test(s.Name), 1, 10000), 2)
 
-  set('gpuTemp', pick((s) => s.SensorType === 'Temperature' && /gpu/i.test(s.Identifier) && /core|hot ?spot/i.test(s.Name))
-    ?? pick((s) => s.SensorType === 'Temperature' && /gpu/i.test(s.Identifier)))
-  set('gpuLoad', pick((s) => s.SensorType === 'Load' && /gpu/i.test(s.Identifier))
-    ?? pick((s) => s.SensorType === 'Load' && /gpu/i.test(s.Identifier)))
-  set('gpuPower', pick((s) => s.SensorType === 'Power' && /gpu/i.test(s.Identifier)))
-  set('gpuFan', pick((s) => s.SensorType === 'Fan' && /gpu/i.test(s.Identifier)))
-  set('gpuClock', pick((s) => s.SensorType === 'Clock' && /gpu/i.test(s.Identifier) && /core/i.test(s.Name)), 0)
+  set('gpuTemp', pick((s) => isTemp(s) && isGpu(s) && /core|hot ?spot/i.test(s.Name), 1, 150)
+    ?? pick((s) => isTemp(s) && isGpu(s), 1, 150))
+  // 先取「GPU Core」负载；D3D 计数器（Timer / Compute / Video）不是利用率，必须排除
+  set('gpuLoad', pick((s) => s.SensorType === 'Load' && isGpu(s) && /^GPU Core$/i.test(s.Name), 0, 100)
+    ?? pick((s) => s.SensorType === 'Load' && isGpu(s) && !/d3d|timer/i.test(s.Name), 0, 100))
+  set('gpuPower', pick((s) => s.SensorType === 'Power' && isGpu(s), 0.5, 1000))
+  set('gpuFan', pick((s) => s.SensorType === 'Fan' && isGpu(s), 0, 100))
+  set('gpuClock', pick((s) => s.SensorType === 'Clock' && isGpu(s) && /core/i.test(s.Name), 1, 10000), 0)
 
-  const vram = sensors.find((s) => /gpu/i.test(s.Identifier) && /memory used/i.test(s.Name))
-  if (vram && Number.isFinite(Number(vram.Value))) set('gpuVram', Number(vram.Value), 0)
+  // 显存：只要「GPU Memory Used」本身，D3D Shared/Dedicated 是别的口径
+  set('gpuVram', pick((s) => isGpu(s) && /^GPU Memory Used$/i.test(s.Name), 0), 0)
 
   return values
 }
@@ -246,14 +274,15 @@ export class LhmWmiProvider implements HardwareProvider {
   async read(): Promise<HardwareSnapshot> {
     if (!this.ready) await this.start()
     const cpu = this.cpu.read()
-    const values: Partial<Record<MetricKey, number>> = {
+    const sensors = await queryLhmSensors(false)
+    // CPU 占用 / 频率 / 内存统一用操作系统级采样，口径与任务管理器一致；
+    // LHM 的 CPU 负载是另一套时间窗，混用会让数字在两个来源之间跳动。
+    const values = {
+      ...metricsFromSensors(sensors),
       cpuLoad: cpu.cpuLoad,
       cpuClock: cpu.cpuClock,
       ramUsed: cpu.ramUsed
     }
-    const sensors = await queryLhmSensors(false)
-
-    Object.assign(values, metricsFromSensors(sensors))
 
     return { t: Date.now(), source: this.id, values }
   }

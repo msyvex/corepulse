@@ -1,6 +1,6 @@
 {
   "name": "corepulse",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "author": "msyvex <18501995834@163.com>",
   "description": "CorePulse - 游戏硬件状态监控、游戏内覆盖层与散热/超频调校中心",
@@ -17,7 +17,7 @@
     "productName": "CorePulse",
     "copyright": "Copyright © 2026 CorePulse",
     "directories": {
-      "output": "release-v12"
+      "output": "release-v13"
     },
     "files": [
       "out/**/*",

@@ -134,7 +134,7 @@ export class SensorBridge {
   /** 已安装但没在跑时顺手拉起；不弹 UAC（走计划任务或继承已有权限） */
   async ensureRunning(): Promise<SensorBridgeState> {
     if (!this.isInstalled()) return this.getState()
-    if (await this.probeReady()) return this.setState({ status: 'ready', message: '传感器已就绪' })
+    if (await this.probeReady()) return this.readinessState()
     try {
       await execFileAsync('schtasks.exe', ['/Run', '/TN', TASK_NAME], { timeout: 15000, windowsHide: true })
       logger.info('通过计划任务拉起 LibreHardwareMonitor')
@@ -149,11 +149,9 @@ export class SensorBridge {
       }
     }
     const ok = await this.waitReady(20000)
-    return this.setState(
-      ok
-        ? { status: 'ready', message: '传感器已就绪' }
-        : { status: 'installed', message: '已安装但尚未上报传感器，可能仍在加载驱动' }
-    )
+    return ok
+      ? this.readinessState()
+      : this.setState({ status: 'installed', message: '已安装但尚未上报传感器，可能仍在加载驱动' })
   }
 
   /**
@@ -188,9 +186,13 @@ export class SensorBridge {
       const ok = await this.startDirect()
       if (ok && (await this.waitReady(20000))) {
         this.markDeclined(false)
-        this.setState({ status: 'ready', message: '传感器已就绪' })
+        const directState = this.readinessState()
         void this.registerTaskElevated()
-        this.notify('success', '温度传感器已启用', 'LibreHardwareMonitor 已在后台运行，温度类指标开始上报。')
+        if (directState.status === 'ready') {
+          this.notify('success', '温度传感器已启用', 'LibreHardwareMonitor 已在后台运行，温度类指标开始上报。')
+        } else {
+          this.notify('warning', '温度传感器需要管理员权限', directState.message)
+        }
         this.onReady()
         return this.getState()
       }
@@ -229,9 +231,8 @@ export class SensorBridge {
     this.markDeclined(false)
     const ready = await this.waitReady(25000)
     if (ready) {
-      const count = (this.cache?.values ? Object.keys(this.cache.values).length : 0)
-      this.setState({ status: 'ready', message: `传感器已就绪（${count} 项指标）` })
-      this.notify(
+      const state = this.readinessState()
+      if (state.status === 'ready') this.notify(
         'success',
         '温度传感器已启用',
         auto ? '已自动部署 LibreHardwareMonitor，温度 / 风扇 / 功耗现在可读。' : 'LibreHardwareMonitor 已启动，温度类指标开始上报。'
@@ -390,7 +391,27 @@ export class SensorBridge {
     }
   }
 
-  /** 探一次 WMI，能读到传感器即视为就绪 */
+  /**
+   * 依据实际读数判断状态。
+   * 传感器实例存在不等于能用：LHM 未提权时温度/功耗恒为 0，
+   * 此时报「已就绪」但界面全是 --，所以只有真的读到温度才算 ready。
+   */
+  private readinessState(): SensorBridgeState {
+    const values = this.cache?.values ?? {}
+    const hasTemp = values.cpuTemp !== undefined || values.gpuTemp !== undefined
+    if (hasTemp) {
+      return this.setState({ status: 'ready', message: `传感器已就绪（${Object.keys(values).length} 项指标）` })
+    }
+    if (!isElevated()) {
+      return this.setState({
+        status: 'needs-admin',
+        message: '组件已在运行，但温度读数为 0：需要管理员权限才能读取温度'
+      })
+    }
+    return this.setState({ status: 'ready', message: '组件已就绪，但本机未提供温度传感器' })
+  }
+
+  /** 探一次 WMI，能读到传感器即视为可用 */
   private async probeReady(): Promise<boolean> {
     try {
       const sensors = await queryLhmSensors(false)
