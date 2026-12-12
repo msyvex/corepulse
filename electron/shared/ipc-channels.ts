@@ -14,6 +14,11 @@ export const IPC = {
   AUTO_CONFIGURE_RUN: 'auto:configureRun',
   /** 主进程完成自动配置后推送报告 */
   AUTO_PROFILE: 'auto:profile',
+  /** 内置温度传感器组件（LibreHardwareMonitor）状态 / 安装 / 卸载 */
+  SENSOR_STATUS: 'sensor:status',
+  SENSOR_INSTALL: 'sensor:install',
+  SENSOR_UNINSTALL: 'sensor:uninstall',
+  SENSOR_STATE: 'sensor:state',
 
   TOAST: 'app:toast',
   TUNING_STATE: 'tuning:state',

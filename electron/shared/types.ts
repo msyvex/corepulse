@@ -45,6 +45,8 @@ export interface HardwareSnapshot {
   source: string
   stress?: boolean
   values: Partial<Record<MetricKey, number>>
+  /** 温度类指标是否来自内置传感器组件（LibreHardwareMonitor WMI） */
+  sensorsFrom?: 'lhm'
 }
 
 export type PanelStyle = 'number' | 'bar' | 'gauge' | 'spark'
@@ -254,4 +256,11 @@ export interface AutoConfigReport {
   profile: SystemProfile
   changes: AutoConfigChange[]
   appliedAt: number
+}
+
+/** 温度传感器组件（内置 LibreHardwareMonitor）的状态 */
+export interface SensorBridgeState {
+  status: 'not-installed' | 'installing' | 'installed' | 'ready' | 'declined' | 'needs-admin' | 'failed'
+  message: string
+  updatedAt: number
 }

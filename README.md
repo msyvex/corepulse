@@ -4,6 +4,7 @@
 
 面向游戏场景的桌面硬件监控与调校中心。参考 [MSI Afterburner](https://www.msi.com/Landing/afterburner) 的监控/调校思路与 [Pavise-Game](https://github.com/dulaiduwang003/Pavise-Game) 的游戏内叠加思路，提供：
 
+- **内置温度传感器**：安装包自带 LibreHardwareMonitor 0.9.4，首次启动自动部署并注册开机计划任务，补上 AMD 核显等读不到的 CPU/GPU 温度、功耗、风扇（只读，不写硬件）
 - **自动识别与自动配置**：每次启动读取本机 CPU/显卡/内存/显示器与驱动能力，自动选定数据源、安全阈值、风扇曲线与面板布局（硬件变化才重设，不覆盖手调）
 - **实时硬件监控**：帧率、帧生成时间、CPU/GPU 温度、占用、功耗、频率、风扇、显存、内存等
 - **游戏内覆盖层**：无边框、透明、置顶、默认鼠标穿透的轻量信息条
@@ -31,13 +32,13 @@ npm run preview    # 预览构建产物
 npm run dist       # 打包 Windows exe（先构建，再生成安装包 + 便携版）
 ```
 
-### Windows 打包产物（`release-v10/`）
+### Windows 打包产物（`release-v11/`）
 
 | 文件 | 说明 |
 | --- | --- |
-| `CorePulse-0.6.1-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
-| `CorePulse-0.6.1-portable.exe` | 免安装便携版，双击即可运行 |
-| `CorePulse-0.6.1-x64.exe.blockmap` | 增量更新用的块映射 |
+| `CorePulse-0.7.0-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
+| `CorePulse-0.7.0-portable.exe` | 免安装便携版，双击即可运行 |
+| `CorePulse-0.7.0-x64.exe.blockmap` | 增量更新用的块映射 |
 | `win-unpacked/CorePulse.exe` | 未压缩目录，便于调试（打包中断时可能不完整） |
 
 > 若二次打包时环境阻止清理旧目录，可修改 `package.json` 的 `build.directories.output`（如改为 `release-v7`）后再打包；也可用 `electron-builder --win portable --config.directories.output=release-v6` 单独补某个目标。

@@ -270,3 +270,12 @@ input[type="checkbox"] { width: 34px; height: 18px; accent-color: var(--cyan); }
 .panel-missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 74px; }
 .missing-value { font-size: 26px; font-weight: 600; color: #6b7a90; letter-spacing: 0.04em; }
 .missing-hint { font-size: 10px; color: #55637a; }
+
+/* 温度传感器组件卡片 */
+.sensor-row { display: flex; align-items: center; gap: 10px; margin: 10px 0 12px; }
+.sensor-badge { font-size: 11px; padding: 3px 10px; border-radius: 11px; border: 1px solid #24303f; color: var(--muted); white-space: nowrap; }
+.sensor-badge.ready { color: var(--green); border-color: rgba(52,211,153,0.4); background: rgba(52,211,153,0.1); }
+.sensor-badge.installing { color: #fbbf24; border-color: rgba(251,191,36,0.4); background: rgba(251,191,36,0.1); }
+.sensor-badge.installed { color: #60a5fa; border-color: rgba(96,165,250,0.35); background: rgba(96,165,250,0.08); }
+.sensor-badge.declined, .sensor-badge.failed, .sensor-badge.needs-admin { color: #f87171; border-color: rgba(248,113,113,0.35); background: rgba(248,113,113,0.08); }
+.sensor-detail { font-size: 12px; color: #b9c4d4; overflow-wrap: anywhere; }

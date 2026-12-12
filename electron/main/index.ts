@@ -7,7 +7,8 @@ import { ConfigService } from './services/ConfigService'
 import { AutoConfigService } from './services/AutoConfigService'
 import { HardwareService } from './services/HardwareService'
 import { HotkeyService } from './services/HotkeyService'
-import { registerIpc } from './services/IpcRouter'
+import { broadcastSensorState, registerIpc } from './services/IpcRouter'
+import { SensorBridge } from './services/SensorBridge'
 import { TrayService } from './services/TrayService'
 import { TuningService } from './services/TuningService'
 import { MainWindow } from './windows/MainWindow'
@@ -21,6 +22,7 @@ let tuningService: TuningService | null = null
 let autoConfigService: AutoConfigService | null = null
 let configService: ConfigService | null = null
 let tray: TrayService | null = null
+let sensorBridge: SensorBridge | null = null
 let isQuitting = false
 
 /** 只有在托盘可用且用户开启驻留时，关闭窗口才转为隐藏；否则按普通桌面应用退出 */
@@ -61,8 +63,7 @@ const showOrRestoreMainWindow = (startMinimized = false): void => {
   mainWindow.restoreAndFocus(startMinimized)
 }
 
-/** 开机自启：写入 Windows 登录项。开发模式跳过，避免把 electron.exe 写进启动项 */
-const applyAutoLaunch = (enabled: boolean): void => {
+/** 开机自启：写入 Windows 登录项。开发模式跳过，避免把 electron.exe 写进启动项 */const applyAutoLaunch = (enabled: boolean): void => {
   if (!app.isPackaged) {
     logger.info('开发模式：跳过开机自启写入（仅打包版本生效）')
     return
@@ -82,6 +83,57 @@ const applyAutoLaunch = (enabled: boolean): void => {
 const quitApp = (): void => {
   isQuitting = true
   app.quit()
+}
+
+/**
+ * 创建托盘。托盘是否存在完全由 general.minimizeToTray 决定：
+ * 开关关闭时必须销毁图标，否则用户会看到一个再也点不动的托盘图标。
+ */
+const ensureTray = (config: ConfigService): void => {
+  if (tray) {
+    tray.sync(config.get())
+    return
+  }
+  try {
+    tray = new TrayService({
+      showMainWindow: () => showOrRestoreMainWindow(),
+      toggleOverlay: () => {
+        const visible = overlay?.toggle() ?? false
+        config.update({ overlay: { visible } })
+        return visible
+      },
+      quit: () => quitApp()
+    })
+    tray.sync(config.get())
+  } catch (error) {
+    // 少数无系统托盘环境（部分 Linux / 沙箱）降级为普通窗口模式
+    logger.warn('系统托盘初始化失败，已降级为普通窗口模式:', error)
+    tray = null
+  }
+}
+
+/** 销毁托盘图标，并把「关闭到托盘」相关行为恢复成普通桌面应用 */
+const destroyTray = (): void => {
+  tray?.destroy()
+  tray = null
+  // 图标没了还留着隐藏窗口，用户就再也找不到主界面了
+  if (!mainWindow?.isAlive()) showOrRestoreMainWindow()
+}
+
+/**
+ * 首次运行自动部署温度传感器组件。
+ * 只在「温度读不到 + 没装过 + 用户没拒绝过」时执行，且只弹一次 UAC。
+ */
+const autoInstallSensors = async (): Promise<void> => {
+  const bridge = sensorBridge
+  if (!bridge) return
+  if (bridge.isInstalled() || bridge.wasDeclined()) return
+  const report = autoConfigService?.getLastReport()
+  const missingTemp = !report || !report.profile.readableMetrics.includes('cpuTemp')
+  if (!missingTemp) return
+  logger.info('温度类指标不可读，开始自动部署内置温度传感器')
+  const state = await bridge.install('auto')
+  broadcastSensorState(state)
 }
 
 app.setName('CorePulse')
@@ -120,32 +172,36 @@ if (!gotLock) {
       )
     }
 
-    overlay = new OverlayWindow(config.get())
-    registerIpc({ config, hardware, tuning, autoConfig, overlay, notify: toast, canStayInTray })
+    // 内置温度传感器：已安装就拉起，读数叠加到任何数据源之上（只补缺失指标）
+    const sensors = new SensorBridge(
+      (level, title, detail) => toast(level, title, detail),
+      () => {
+        // 温度可读后重新探测指标能力，让面板自动补上温度类指标
+        void autoConfig.run(true).then((report) => {
+          mainWindow?.send(IPC.AUTO_PROFILE, report)
+          broadcastSensorState(sensors.getState())
+        })
+      }
+    )
+    sensorBridge = sensors
+    hardware.setSensorOverlay(() => sensors.read())
+    if (sensors.isInstalled()) void sensors.ensureRunning()
 
-    try {
-      tray = new TrayService({
-        showMainWindow: () => showOrRestoreMainWindow(),
-        toggleOverlay: () => {
-          const visible = overlay?.toggle() ?? false
-          config.update({ overlay: { visible } })
-          return visible
-        },
-        quit: () => quitApp()
-      })
-      tray.sync(config.get())
-    } catch (error) {
-      // 少数无系统托盘环境（部分 Linux / 沙箱）降级为普通窗口模式
-      logger.warn('系统托盘初始化失败，已降级为普通窗口模式:', error)
-      tray = null
-    }
+    overlay = new OverlayWindow(config.get())
+    registerIpc({ config, hardware, tuning, autoConfig, sensors, overlay, notify: toast, canStayInTray })
+
+    // 托盘由开关决定：开启才创建，关闭时确保不残留图标
+    if (config.get().general.minimizeToTray) ensureTray(config)
+    else destroyTray()
 
     applyAutoLaunch(config.get().general.autoLaunch)
 
     // 开机自启时主窗口隐藏到托盘，覆盖层仍按配置显示，实现"静默启动 + 游戏内监控"
     const launchedAtLogin =
       app.getLoginItemSettings().wasOpenedAtLogin || process.argv.includes('--startup')
-    showOrRestoreMainWindow(launchedAtLogin || config.get().general.startMinimized)
+    // 没有托盘时不能隐藏主窗口，否则用户既看不到界面也无处恢复
+    const wantHidden = launchedAtLogin || config.get().general.startMinimized
+    showOrRestoreMainWindow(wantHidden && Boolean(tray))
 
     hardware.subscribe((snapshot) => {
       mainWindow?.send(IPC.HW_METRICS, snapshot)
@@ -164,6 +220,18 @@ if (!gotLock) {
         void hardware?.switchSource(next.general.dataSource)
       }
       if (changed.general?.autoLaunch !== undefined) applyAutoLaunch(next.general.autoLaunch)
+      if (changed.general?.minimizeToTray !== undefined) {
+        if (next.general.minimizeToTray) {
+          ensureTray(config)
+        } else {
+          destroyTray()
+          logger.info('已关闭托盘驻留：关闭窗口将直接退出')
+        }
+      }
+      if (changed.general?.showNotifications !== undefined) {
+        // 渲染层会据此清空当前正在显示的提示，避免关掉开关后旧提示还挂在界面上
+        mainWindow?.send(IPC.CONFIG_CHANGED, next)
+      }
       if (changed.hotkeys !== undefined) hotkeys?.apply(next.hotkeys)
       if (changed.overlay !== undefined) {
         overlay?.applyConfig(next)
@@ -211,6 +279,8 @@ if (!gotLock) {
       } else {
         logger.info('硬件识别：', report.message)
       }
+      // 首次运行且温度类指标读不到时，自动部署内置传感器（会弹一次管理员授权）
+      void autoInstallSensors()
     }).catch((error) => {
       logger.error('硬件自动识别失败:', error)
     })

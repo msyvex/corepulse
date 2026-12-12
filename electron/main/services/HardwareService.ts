@@ -15,6 +15,11 @@ export class HardwareService {
   private readonly listeners = new Set<SampleListener>()
   private failureStreak = 0
   private stress = false
+  /**
+   * 可选的传感器叠加层（内置 LibreHardwareMonitor）。
+   * 只补当前数据源读不到的指标，例如 AMD 核显温度、CPU 温度。
+   */
+  private overlay: (() => Promise<Partial<Record<MetricKey, number>> | null>) | null = null
 
   constructor(
     private readonly config: ConfigService,
@@ -59,9 +64,33 @@ export class HardwareService {
     logger.info('采样间隔:', ms, 'ms')
   }
 
+  /** 注册传感器叠加层；返回 null 表示当前无数据，不影响主数据源 */
+  setSensorOverlay(fn: (() => Promise<Partial<Record<MetricKey, number>> | null>) | null): void {
+    this.overlay = fn
+  }
+
+  /** 用传感器叠加层补齐缺失指标：已有真实值的键一律不动 */
+  private async applyOverlay(snapshot: HardwareSnapshot): Promise<void> {
+    if (!this.overlay) return
+    try {
+      const extra = await this.overlay()
+      if (!extra) return
+      for (const key of METRIC_KEYS) {
+        const value = extra[key]
+        if (snapshot.values[key] === undefined && typeof value === 'number' && Number.isFinite(value)) {
+          snapshot.values[key] = value
+        }
+      }
+      if (Object.keys(extra).length > 0) snapshot.sensorsFrom = 'lhm'
+    } catch {
+      // 叠加层失败只影响温度类指标，主数据源继续工作
+    }
+  }
+
   private async sample(): Promise<void> {
     try {
       const snapshot = await this.provider.read()
+      await this.applyOverlay(snapshot)
       snapshot.stress = this.stress
       this.failureStreak = 0
       const size = Math.max(10, this.config.get().general.historySize)
@@ -79,7 +108,8 @@ export class HardwareService {
 
   /** 立即推一帧，避免界面首次打开时空白 */
   private emitImmediate(): void {
-    void this.provider.read().then((snapshot) => {
+    void this.provider.read().then(async (snapshot) => {
+      await this.applyOverlay(snapshot)
       snapshot.stress = this.stress
       this.historyBuffer.push(snapshot)
       this.listeners.forEach((listener) => listener(snapshot))

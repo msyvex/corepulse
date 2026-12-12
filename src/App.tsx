@@ -90,7 +90,7 @@ export default function App() {
             </button>
           ))}
           <div className="sidebar-foot">
-            <div>版本 0.6.1</div>
+            <div>版本 0.7.0</div>
             <div>{sourceLabelFor(latest?.source)} · {config.tuning.mode === 'hardware' ? '硬件模式' : '安全模式'}</div>
           </div>
         </aside>

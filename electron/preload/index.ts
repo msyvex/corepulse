@@ -9,6 +9,7 @@ import type {
   FanCurve,
   HardwareSnapshot,
   OcProfile,
+  SensorBridgeState,
   ToastMessage,
   TuningResult,
   TuningState
@@ -44,6 +45,10 @@ const api: CorePulseApi = {
   getSystemProfile: () => invoke<AutoConfigReport | null>(IPC.AUTO_PROFILE_GET),
   runAutoConfig: () => invoke<AutoConfigReport>(IPC.AUTO_CONFIGURE_RUN),
   onAutoProfile: (callback) => subscribe<AutoConfigReport>(IPC.AUTO_PROFILE, callback),
+  getSensorState: () => invoke<SensorBridgeState>(IPC.SENSOR_STATUS),
+  installSensors: () => invoke<SensorBridgeState>(IPC.SENSOR_INSTALL),
+  uninstallSensors: () => invoke<SensorBridgeState>(IPC.SENSOR_UNINSTALL),
+  onSensorState: (callback) => subscribe<SensorBridgeState>(IPC.SENSOR_STATE, callback),
   minimize: () => ipcRenderer.send(IPC.APP_MINIMIZE),
   close: () => ipcRenderer.send(IPC.APP_CLOSE)
 }

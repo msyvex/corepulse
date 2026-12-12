@@ -7,7 +7,7 @@ import { CpuSampler } from '../native/CpuSampler'
 
 const execFileAsync = promisify(execFile)
 
-interface LhmSensor {
+export interface LhmSensor {
   Name: string
   Identifier: string
   SensorType: string
@@ -28,7 +28,10 @@ const PS_SCRIPT = [
   'try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }',
   '$OutputEncoding = [System.Text.Encoding]::UTF8',
   'try {',
-  '  $items = Get-CimInstance -Namespace "root/LibreHardwareMonitor" -ClassName Sensor -ErrorAction Stop',
+  '  $items = @()',
+  '  try { $items = @(Get-CimInstance -Namespace "root/LibreHardwareMonitor" -ClassName Sensor -ErrorAction Stop) } catch { }',
+  // 部分 LHM 版本只实现 DCOM 接口，CIM 查询会返回空集合，这里回退一次
+  '  if ($items.Count -eq 0) { $items = @(Get-WmiObject -Namespace "root\\LibreHardwareMonitor" -Class Sensor -ErrorAction Stop) }',
   '  $result = @()',
   '  foreach ($s in $items) {',
   '    $result += [pscustomobject]@{',
@@ -78,27 +81,148 @@ export function describeWmiFailure(probe: LhmProbe): string {
 }
 
 /**
- * LibreHardwareMonitor WMI 数据源。
- *
- * 前置条件：用户需自行安装 LibreHardwareMonitor，并以管理员身份运行，
- * 在 Options 中开启 WMI 支持（root\LibreHardwareMonitor）。
- *
- * 覆盖范围：CPU/GPU 温度、占用、功耗、风扇、频率等真实传感器。
- * FPS 不由 LHM 提供，保留模拟基线。读取失败时抛出可读中文异常，由 HardwareService 回退。
+ * 解码子进程输出：PowerShell 5.1 在重定向管道下可能输出 UTF-16LE，
+ * 直接按 UTF-8 解析会得到夹着 NUL 的乱码，JSON.parse 必然失败。
  */
+function decodeOutput(raw: Buffer | string): string {
+  if (typeof raw === 'string') return raw
+  if (raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe) return raw.subarray(2).toString('utf16le')
+  // 抽样判断：UTF-16LE 的 ASCII 文本每隔一个字节就是 0x00
+  let zeros = 0
+  const sample = Math.min(raw.length, 400)
+  for (let i = 1; i < sample; i += 2) if (raw[i] === 0) zeros++
+  const pairs = Math.floor(sample / 2)
+  if (pairs > 10 && zeros / pairs > 0.6) return raw.toString('utf16le')
+  return raw.toString('utf8')
+}
+
+/**
+ * 从 PowerShell 输出里取出 JSON 主体。
+ * 真实环境里 stdout 可能带 UTF-8 BOM、前后空白，或夹着警告行，
+ * 直接 JSON.parse 会失败，这里按首个 { 到最后一个 } 截取。
+ */
+function extractJson(raw: string): string {
+  const text = raw.replace(/^\uFEFF/, '').trim()
+  if (!text) return ''
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start === -1 || end === -1 || end <= start) return ''
+  return text.slice(start, end + 1)
+}
+
+/** WMI 不可用时的退避窗口与上次错误，模块级共享给所有调用方 */
+let cooldownUntil = 0
+let lastError = ''
+
+/**
+ * 查询 LHM 的 WMI 传感器（模块级：Provider 与传感器桥共用）。
+ * @param strict true 用于启动探测（失败必须抛出）；false 用于采样（受 8 秒退避保护）
+ */
+export async function queryLhmSensors(strict = true): Promise<LhmSensor[]> {
+  if (!strict && Date.now() < cooldownUntil && lastError) throw new Error(lastError)
+
+  let probe: LhmProbe
+  try {
+    const psArgs = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PS_SCRIPT]
+    const { stdout } = await execFileAsync('powershell.exe', psArgs, {
+      timeout: 12000,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+      encoding: 'buffer'
+    })
+    const decoded = decodeOutput(stdout)
+    const text = extractJson(decoded)
+    if (!text) logger.warn('LHM WMI 原始输出片段:', decoded.slice(0, 200).replace(/\s+/g, ' '))
+    if (!text) {
+      probe = { ok: false, reason: 'PowerShell 未返回任何数据' }
+    } else {
+      try {
+        probe = JSON.parse(text) as LhmProbe
+      } catch (parseError) {
+        const reason = parseError instanceof Error ? parseError.message : String(parseError)
+        logger.warn(
+          'LHM WMI JSON 解析失败:',
+          reason,
+          '| 长度', text.length,
+          '| 尾部', text.slice(-120).replace(/\s+/g, ' '),
+          '| 控制字符', /[\u0000-\u0008\u000e-\u001f]/.test(text) ? '有' : '无'
+        )
+        probe = { ok: false, reason: `返回内容不是合法 JSON（${reason}）` }
+      }
+    }
+  } catch (error) {
+    const err = error as { code?: string; killed?: boolean; signal?: string; message?: string }
+    if (err.killed || /timed out/i.test(err.message ?? '')) {
+      probe = { ok: false, reason: 'timed out' }
+    } else if (err.code === 'ENOENT') {
+      probe = { ok: false, reason: '找不到 powershell.exe' }
+    } else {
+      probe = { ok: false, reason: err.message ?? 'PowerShell 调用失败' }
+    }
+  }
+
+  if (!probe.ok) {
+    const message = describeWmiFailure(probe)
+    cooldownUntil = Date.now() + 8000
+    lastError = message
+    logger.warn('LHM WMI 查询失败:', probe.code ?? '-', (probe.reason ?? '').slice(0, 200))
+    throw new Error(message)
+  }
+
+  cooldownUntil = 0
+  lastError = ''
+  const data = probe.data ?? []
+  return Array.isArray(data) ? data : [data]
+}
+
+/**
+ * 把 WMI 传感器映射成 CorePulse 指标。
+ * identifier 形如 /amdcpu/0/temperature/2、/gpu-amd/0/load/0。
+ */
+export function metricsFromSensors(sensors: LhmSensor[]): Partial<Record<MetricKey, number>> {
+  const values: Partial<Record<MetricKey, number>> = {}
+  const pick = (predicate: (s: LhmSensor) => boolean): number | null => {
+    const found = sensors.find(predicate)
+    return found ? Number(found.Value) : null
+  }
+  const set = (key: MetricKey, value: number | null, digits = 1): void => {
+    if (value !== null && Number.isFinite(value)) {
+      values[key] = Math.round(value * 10 ** digits) / 10 ** digits
+    }
+  }
+
+  set('cpuTemp', pick((s) => s.SensorType === 'Temperature' && /cpu/i.test(s.Identifier) && /package|total|tctl|tdie/i.test(s.Name))
+    ?? pick((s) => s.SensorType === 'Temperature' && /cpu/i.test(s.Identifier)))
+  set('cpuLoad', pick((s) => s.SensorType === 'Load' && /cpu/i.test(s.Identifier) && /total/i.test(s.Name))
+    ?? pick((s) => s.SensorType === 'Load' && /cpu/i.test(s.Identifier)))
+  set('cpuPower', pick((s) => s.SensorType === 'Power' && /cpu/i.test(s.Identifier) && /package/i.test(s.Name))
+    ?? pick((s) => s.SensorType === 'Power' && /cpu/i.test(s.Identifier)))
+  set('cpuClock', pick((s) => s.SensorType === 'Clock' && /cpu/i.test(s.Identifier) && /core #0/i.test(s.Name)), 2)
+
+  set('gpuTemp', pick((s) => s.SensorType === 'Temperature' && /gpu/i.test(s.Identifier) && /core|hot ?spot/i.test(s.Name))
+    ?? pick((s) => s.SensorType === 'Temperature' && /gpu/i.test(s.Identifier)))
+  set('gpuLoad', pick((s) => s.SensorType === 'Load' && /gpu/i.test(s.Identifier))
+    ?? pick((s) => s.SensorType === 'Load' && /gpu/i.test(s.Identifier)))
+  set('gpuPower', pick((s) => s.SensorType === 'Power' && /gpu/i.test(s.Identifier)))
+  set('gpuFan', pick((s) => s.SensorType === 'Fan' && /gpu/i.test(s.Identifier)))
+  set('gpuClock', pick((s) => s.SensorType === 'Clock' && /gpu/i.test(s.Identifier) && /core/i.test(s.Name)), 0)
+
+  const vram = sensors.find((s) => /gpu/i.test(s.Identifier) && /memory used/i.test(s.Name))
+  if (vram && Number.isFinite(Number(vram.Value))) set('gpuVram', Number(vram.Value), 0)
+
+  return values
+}
+
 export class LhmWmiProvider implements HardwareProvider {
   readonly id = 'lhm'
   readonly name = 'LibreHardwareMonitor（WMI 真实传感器）'
 
   private readonly cpu = new CpuSampler()
   private ready = false
-  /** 失败退避：避免 WMI 不可用时每秒都拉起 PowerShell 进程 */
-  private cooldownUntil = 0
-  private lastError = ''
 
   async start(): Promise<void> {
     this.cpu.reset()
-    const sensors = await this.querySensors(true)
+    const sensors = await queryLhmSensors(true)
     this.ready = true
     logger.info('LibreHardwareMonitor WMI 探测成功，传感器数量:', sensors.length)
   }
@@ -115,88 +239,11 @@ export class LhmWmiProvider implements HardwareProvider {
       cpuClock: cpu.cpuClock,
       ramUsed: cpu.ramUsed
     }
-    const sensors = await this.querySensors(false)
-    const pick = (predicate: (s: LhmSensor) => boolean): number | null => {
-      const found = sensors.find(predicate)
-      return found ? Number(found.Value) : null
-    }
+    const sensors = await queryLhmSensors(false)
 
-    // identifier 形如 /cpu/0/temperature/0、/gpu-nvidia/0/load/0
-    const set = (key: MetricKey, value: number | null, digits = 1): void => {
-      if (value !== null && Number.isFinite(value)) {
-        values[key] = Math.round(value * 10 ** digits) / 10 ** digits
-      }
-    }
-
-    set('cpuTemp', pick((s) => s.SensorType === 'Temperature' && /cpu/i.test(s.Identifier) && /package|total/i.test(s.Name))
-      ?? pick((s) => s.SensorType === 'Temperature' && /cpu/i.test(s.Identifier)))
-    set('cpuLoad', pick((s) => s.SensorType === 'Load' && /cpu/i.test(s.Identifier) && /total/i.test(s.Name))
-      ?? pick((s) => s.SensorType === 'Load' && /cpu/i.test(s.Identifier)))
-    set('cpuPower', pick((s) => s.SensorType === 'Power' && /cpu/i.test(s.Identifier)))
-    set('cpuClock', pick((s) => s.SensorType === 'Clock' && /cpu/i.test(s.Identifier) && /core #0/i.test(s.Name)), 2)
-
-    set('gpuTemp', pick((s) => s.SensorType === 'Temperature' && /gpu/i.test(s.Identifier) && /core/i.test(s.Name))
-      ?? pick((s) => s.SensorType === 'Temperature' && /gpu/i.test(s.Identifier)))
-    set('gpuLoad', pick((s) => s.SensorType === 'Load' && /gpu/i.test(s.Identifier) && /core/i.test(s.Name))
-      ?? pick((s) => s.SensorType === 'Load' && /gpu/i.test(s.Identifier)))
-    set('gpuPower', pick((s) => s.SensorType === 'Power' && /gpu/i.test(s.Identifier) && /package|total|core/i.test(s.Name))
-      ?? pick((s) => s.SensorType === 'Power' && /gpu/i.test(s.Identifier)))
-    set('gpuFan', pick((s) => s.SensorType === 'Fan' && /gpu/i.test(s.Identifier) && /fan/i.test(s.Name)))
-    set('gpuClock', pick((s) => s.SensorType === 'Clock' && /gpu/i.test(s.Identifier) && /core/i.test(s.Name)), 0)
+    Object.assign(values, metricsFromSensors(sensors))
 
     return { t: Date.now(), source: this.id, values }
   }
 
-  /**
-   * 通过 PowerShell 查询 LHM 的 WMI 传感器。
-   * @param strict true 用于启动探测（失败必须抛出）；false 用于采样（受退避保护）
-   */
-  private async querySensors(strict: boolean): Promise<LhmSensor[]> {
-    const now = Date.now()
-    if (!strict && now < this.cooldownUntil && this.lastError) {
-      throw new Error(this.lastError)
-    }
-
-    let probe: LhmProbe
-    try {
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PS_SCRIPT],
-        { timeout: 12000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }
-      )
-      const text = stdout.trim()
-      if (!text) {
-        probe = { ok: false, reason: 'PowerShell 未返回任何数据' }
-      } else {
-        try {
-          probe = JSON.parse(text) as LhmProbe
-        } catch {
-          probe = { ok: false, reason: '返回内容不是合法 JSON' }
-        }
-      }
-    } catch (error) {
-      // execFile 自身失败：命令不存在、被杀、超时等，这里只取关键信息
-      const err = error as { code?: string; killed?: boolean; signal?: string; message?: string }
-      if (err.killed || /timed out/i.test(err.message ?? '')) {
-        probe = { ok: false, reason: 'timed out' }
-      } else if (err.code === 'ENOENT') {
-        probe = { ok: false, reason: '找不到 powershell.exe' }
-      } else {
-        probe = { ok: false, reason: err.message ?? 'PowerShell 调用失败' }
-      }
-    }
-
-    if (!probe.ok) {
-      const message = describeWmiFailure(probe)
-      this.cooldownUntil = Date.now() + 8000
-      this.lastError = message
-      logger.warn('LHM WMI 查询失败:', probe.code ?? '-', (probe.reason ?? '').slice(0, 200))
-      throw new Error(message)
-    }
-
-    this.cooldownUntil = 0
-    this.lastError = ''
-    const data = probe.data ?? []
-    return Array.isArray(data) ? data : [data]
-  }
 }

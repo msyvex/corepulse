@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AppConfig, AutoConfigReport, BackendStatus, DataSourceId } from '../../../electron/shared/types'
 import { METRICS } from '../../../electron/shared/types'
 import { HotkeyInput } from '../common/HotkeyInput'
+import { sensorStatusLabel, useSensors } from '../../hooks/useSensors'
 
 interface SettingsPageProps {
   config: AppConfig
@@ -38,6 +39,7 @@ export function SettingsPage({
   autoReport, autoRunning, onAutoConfigure,
   onSave, onReset, onSwitchSource
 }: SettingsPageProps) {
+  const sensors = useSensors()
   const [draft, setDraft] = useState<AppConfig>(() => structuredClone(config))
   const [switching, setSwitching] = useState(false)
 
@@ -250,6 +252,32 @@ export function SettingsPage({
             <span>仅校验模式（参数校验后保存，不写硬件；不影响监控数据）</span>
             <input type="checkbox" checked={draft.general.demoMode} onChange={(e) => setGeneral({ demoMode: e.target.checked })} />
           </label>
+        </section>
+
+        <section className="card">
+          <h3>温度传感器（内置组件）</h3>
+          <div className="sensor-row">
+            <span className={`sensor-badge ${sensors.state.status}`}>{sensorStatusLabel(sensors.state.status)}</span>
+            <span className="sensor-detail">{sensors.state.message}</span>
+          </div>
+          <div className="notice">
+            温度、风扇、功耗这类指标必须走内核驱动才能读到，CorePulse 内置了
+            <strong> LibreHardwareMonitor 0.9.4 </strong>
+            （官方在 0.9.5 移除了 WMI 接口）。点「启用」后它会自动装到用户目录、
+            注册开机自启计划任务并以管理员身份常驻，<strong>只弹一次</strong>授权窗口，之后静默运行。
+            监控只读取传感器数值，<strong>不会</strong>用它写入任何硬件设置。
+          </div>
+          <div className="auto-actions">
+            <button className="btn btn-primary" disabled={sensors.busy} onClick={() => void sensors.install()}>
+              {sensors.busy ? '部署中…' : sensors.state.status === 'ready' ? '重新部署' : '启用温度传感器'}
+            </button>
+            {(sensors.state.status === 'ready' || sensors.state.status === 'installed') && (
+              <button className="btn" disabled={sensors.busy} onClick={() => void sensors.uninstall()}>卸载</button>
+            )}
+            {sensors.state.status === 'ready' && (
+              <span className="muted">温度 / 风扇 / 功耗已叠加到当前数据源，可作为面板指标</span>
+            )}
+          </div>
         </section>
 
         <section className="card">

@@ -6,6 +6,7 @@ import type {
   FanCurve,
   HardwareSnapshot,
   OcProfile,
+  SensorBridgeState,
   ToastMessage,
   TuningResult,
   TuningState
@@ -37,6 +38,12 @@ export interface CorePulseApi {
   /** 立即重新识别本机硬件并应用自动配置 */
   runAutoConfig(): Promise<AutoConfigReport>
   onAutoProfile(callback: (report: AutoConfigReport) => void): () => void
+  /** 温度传感器组件状态 */
+  getSensorState(): Promise<SensorBridgeState>
+  /** 安装并启用内置的温度传感器组件（会弹一次管理员授权） */
+  installSensors(): Promise<SensorBridgeState>
+  uninstallSensors(): Promise<SensorBridgeState>
+  onSensorState(callback: (state: SensorBridgeState) => void): () => void
   minimize(): void
   close(): void
 }
