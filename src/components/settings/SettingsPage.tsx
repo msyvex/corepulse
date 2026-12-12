@@ -234,19 +234,19 @@ export function SettingsPage({
             <select value={draft.general.dataSource} onChange={(e) => void changeSource(e.target.value as DataSourceId)}>
               <option value="native">本机系统（真实 CPU / 内存 / AMD GPU · 零依赖）</option>
               <option value="nvml">NVIDIA NVML（真实 GPU · 需 N 卡驱动）</option>
-              <option value="lhm">LibreHardwareMonitor（WMI 真实传感器 · 需安装 LHM）</option>
+              <option value="lhm">LibreHardwareMonitor（WMI 真实传感器 · 内置组件自动部署）</option>
               <option value="simulated">模拟数据源（仅供界面演示，非真实数据）</option>
             </select>
           </label>
           <div className="hint">当前生效数据源：{sourceLabel}。监控读数始终来自真实硬件接口，只有「写入硬件」会被跳过。{switching && ' 正在切换…'}{config.general.dataSourcePinned ? '已手动指定，自动识别不会改动此项。' : '由自动识别管理，可在上方关闭自动配置。'}切换失败会自动保持原数据源，并提示具体原因。</div>
           <div className="notice">
-            <strong>本机系统（推荐）：</strong>零依赖，开箱即用真实数据 —— CPU 占用与频率、内存占用来自操作系统，AMD 显卡的占用与核心/显存频率来自 ADL 驱动接口。读不到的指标（如 AMD 核显温度、帧率）会显示 <code>--</code>，不会用假数据填充。
+            <strong>本机系统（推荐）：</strong>零依赖，开箱即用真实数据 —— CPU 占用与频率、内存占用来自操作系统，AMD 显卡的占用与核心/显存频率来自 ADL 驱动接口。温度由下方内置传感器组件叠加补齐；其余读不到的指标（如帧率）会显示 <code>--</code>，不会用假数据填充。
           </div>
           <div className="notice">
             <strong>NVIDIA NVML：</strong>读取 NVIDIA 驱动的真实 GPU 温度 / 占用 / 功耗 / 频率 / 风扇；CPU 占用、频率与内存同样来自操作系统计数器，全部为真实值。无需管理员权限，只读安全。
           </div>
           <div className="notice">
-            <strong>LibreHardwareMonitor（LHM）：</strong>可读取 CPU/GPU 真实传感器，需要三个前置条件 —— ① 本机已安装 LHM；② 以管理员身份运行 LHM；③ 在 Options 中开启 WMI 支持（不同版本入口略有差异）。三者缺一都会连接失败，错误提示会指出具体缺哪一项。
+            <strong>LibreHardwareMonitor（LHM）：</strong>读取 CPU/GPU 传感器的真实温度、功耗与风扇转速。组件已内置在安装包里（见下方「温度传感器」），点一次「启用」即自动部署；若你自己装过 LHM，也可以直接用它 —— 需要以管理员身份运行并在 Options 中开启 WMI 支持。两项都具备时连接才会成功，失败原因会写在提示里。
           </div>
           <label className="switch-row">
             <span>仅校验模式（参数校验后保存，不写硬件；不影响监控数据）</span>

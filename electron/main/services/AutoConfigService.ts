@@ -7,6 +7,7 @@ import type {
   FanCurve,
   MetricKey,
   PanelStyle,
+  SensorBridgeState,
   SystemProfile
 } from '../../shared/types'
 import { METRICS } from '../../shared/types'
@@ -36,7 +37,9 @@ export class AutoConfigService {
   constructor(
     private readonly config: ConfigService,
     private readonly hardware: HardwareService,
-    private readonly notify: (title: string, detail: string) => void
+    private readonly notify: (title: string, detail: string) => void,
+    /** 内置温度组件的当前状态：只用于把提示语写准，不参与决策 */
+    private readonly sensorState: () => SensorBridgeState | null = () => null
   ) {}
 
   getLastReport(): AutoConfigReport | null {
@@ -80,6 +83,25 @@ export class AutoConfigService {
       }
     }
 
+    // 绝不降级：只有「推荐源能读到本机系统读不到的指标、且一项不少」时才切过去。
+    // 理由：温度已由传感器叠加层补到任何数据源之上，切走本机系统通常只会丢掉 ADL 的 GPU 占用/频率。
+    if (!pinned && target !== 'native' && readable.length > 0) {
+      const native = await this.hardware.probeMetrics('native')
+      if (native.length > 0) {
+        const gained = readable.filter((key) => !native.includes(key))
+        const lost = native.filter((key) => !readable.includes(key))
+        if (gained.length === 0 || lost.length > 0) {
+          const lostText = lost.length ? `，会丢掉 ${lost.join('、')}` : ''
+          logger.warn(
+            `数据源「${target}」实测 ${readable.length} 项${lostText}，本机系统能读 ${native.length} 项，已保留本机系统数据源`
+          )
+          profile.reason = `「${target}」实测 ${readable.length} 项${lostText}，本机系统数据源能读 ${native.length} 项，已保留本机系统（${profile.reason}）`
+          target = 'native'
+          readable = native
+        }
+      }
+    }
+
     if (readable.length === 0) {
       // 系统计数器都读不到属于极端情况（如被安全软件拦截），此时只能给出演示源
       target = 'simulated'
@@ -89,7 +111,7 @@ export class AutoConfigService {
 
     profile.recommendedSource = target
     profile.readableMetrics = readable
-    profile.hints = buildHints(profile, readable)
+    profile.hints = buildHints(profile, readable, this.sensorState())
 
     if (!force && !before.general.autoConfigure) {
       this.report = {
@@ -209,16 +231,39 @@ function metricsKeyOf(readable: MetricKey[]): string {
   return [...readable].sort().join(',')
 }
 
-function buildHints(profile: SystemProfile, readable: MetricKey[]): string[] {
+function buildHints(
+  profile: SystemProfile,
+  readable: MetricKey[],
+  sensor: SensorBridgeState | null
+): string[] {
   const set = new Set(readable)
   const hints: string[] = []
+  // 传感器组件是内置的，提示语必须按它的真实状态写，不能再让用户去装第三方软件
+  const sensorNote = (): string => {
+    switch (sensor?.status) {
+      case 'ready':
+        return '内置温度组件已就绪，但这块显卡/主板没有暴露该传感器（多数核显与部分 AMD 驱动不上报温度）。'
+      case 'installing':
+        return '内置温度组件正在部署（首次会弹一次管理员授权），完成后温度类指标会自动补上。'
+      case 'installed':
+        return '内置温度组件已安装但尚未上报传感器，可能需要重启一次 CorePulse，或允许系统的驱动安装提示。'
+      case 'needs-admin':
+        return '内置温度组件需要管理员授权：右键 CorePulse 选「以管理员身份运行」后再点一次「启用温度传感器」。'
+      case 'declined':
+        return '你上次取消了内置温度组件的授权，可在「设置 → 温度传感器」中重新启用。'
+      case 'failed':
+        return '内置温度组件部署失败，可在「设置 → 温度传感器」查看原因并重试。'
+      default:
+        return '温度只能由硬件传感器读取，CorePulse 会内置部署传感器组件（首次弹一次管理员授权）后自动补上。'
+    }
+  }
   if (!set.has('gpuTemp')) {
     hints.push(profile.gpu.vendor === 'nvidia'
-      ? 'GPU 温度读不到：NVML 已就绪但驱动未上报温度，请更新显卡驱动；若以普通权限运行可尝试管理员身份。'
-      : 'GPU 温度读不到：AMD 核显/部分驱动不通过 ADL 上报温度。安装 LibreHardwareMonitor，以管理员身份运行并开启 WMI 即可解锁温度、功耗与转速。')
+      ? `GPU 温度读不到：NVML 未上报温度，请更新显卡驱动；若以普通权限运行可尝试管理员身份。${sensorNote()}`
+      : `GPU 温度读不到：AMD 核显/部分驱动不通过 ADL 上报温度。${sensorNote()}`)
   }
   if (!set.has('cpuTemp')) {
-    hints.push('CPU 温度读不到：操作系统不提供该值，需安装 LibreHardwareMonitor 并开启 WMI（管理员运行）。')
+    hints.push(`CPU 温度读不到：操作系统不提供该值。${sensorNote()}`)
   }
   if (!set.has('fps')) {
     hints.push('帧率需要 PresentMon 这类 ETW 采集器（尚未接入），显示 -- 属正常；其余指标均为真实读数。')

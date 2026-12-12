@@ -258,13 +258,15 @@ export class AdlBindings {
     }
   }
 
+  /**
+   * 释放 ADL 上下文。
+   *
+   * 注意：ADL_Main_Control_Create 在同一进程内只能成功一次，销毁后再初始化会返回
+   * REINITIALIZATION 错误，表现为「GPU 占用/频率突然全是 --」。
+   * 因此这里不做真正的销毁，上下文保留到进程退出由系统回收。
+   */
   destroy(): void {
-    try {
-      this.fn?.destroy()
-    } catch {
-      /* 退出阶段忽略 */
-    }
-    this.adapter = null
+    // 故意留空：见上方说明
   }
 
   /** 供状态面板展示的说明文本 */
@@ -285,3 +287,9 @@ export function adlResultText(rc: number): string {
   if (rc === ADL_ERR_NOT_SUPPORTED) return '该功能在驱动/硬件上不受支持'
   return `返回码 ${rc}`
 }
+
+/**
+ * 进程级单例：ADL 全局只能初始化一次，多个 NativeProvider 实例必须共用同一份上下文。
+ * 与 NvmlBindings 的 nvml 单例保持一致的用法。
+ */
+export const adl = new AdlBindings()

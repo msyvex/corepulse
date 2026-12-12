@@ -38,6 +38,8 @@ interface RawProbe {
   ramGB?: number
   displays?: number
   lhmRunning?: boolean
+  lhmNamespace?: boolean
+  lhmSensors?: number
   gpus?: RawGpu[]
 }
 
@@ -66,7 +68,12 @@ const PS_SCRIPT = [
   '    $idx = $idx + 1',
   '  }',
   '  $lhm = $false',
-  '  try { $null = Get-CimInstance -Namespace "root/LibreHardwareMonitor" -ClassName Sensor -ErrorAction Stop | Select-Object -First 1; $lhm = $true } catch { $lhm = $false }',
+  '  $lhmNamespace = $false',
+  '  $lhmSensors = 0',
+  // 注意：命名空间能查通不代表 LHM 在跑。LHM 退出后命名空间会留在 WMI 仓库里，
+  // 但 Sensor 实例数为 0；只有实例数 > 0 才算「真的在线」。
+  '  try { $lhmItems = @(Get-CimInstance -Namespace "root/LibreHardwareMonitor" -ClassName Sensor -ErrorAction Stop); $lhmNamespace = $true; $lhmSensors = $lhmItems.Count } catch { $lhmNamespace = $false; $lhmSensors = 0 }',
+  '  if ($lhmSensors -gt 0) { $lhm = $true }',
   '  @{',
   '    ok = $true',
   '    osCaption = [string]$os.Caption',
@@ -78,6 +85,8 @@ const PS_SCRIPT = [
   '    ramGB = [math]::Round(([double]$cs.TotalPhysicalMemory) / 1GB, 1)',
   '    displays = [int](@(Get-CimInstance Win32_DesktopMonitor).Count)',
   '    lhmRunning = $lhm',
+  '    lhmNamespace = $lhmNamespace',
+  '    lhmSensors = [int]$lhmSensors',
   '    gpus = $gpus',
   '  } | ConvertTo-Json -Compress -Depth 5',
   '} catch {',
@@ -146,13 +155,20 @@ async function readWindowsHardware(): Promise<RawProbe | null> {
   }
 }
 
+/** 传感器组件的探测结果：在线 ≠ 命名空间存在 */
+interface LhmProbeState {
+  online: boolean
+  namespace: boolean
+  sensors: number
+}
+
 /** 推理出建议的数据源与依据 */
 function decideSource(
   gpu: SystemProfile['gpu'],
   nvmlAvailable: boolean,
   nvmlReason: string,
   adlDllPresent: boolean,
-  lhmRunning: boolean
+  lhm: LhmProbeState
 ): { source: DataSourceId; reason: string } {
   if (gpu.vendor === 'nvidia' && !gpu.integrated) {
     if (nvmlAvailable) {
@@ -160,33 +176,39 @@ function decideSource(
     }
     return { source: 'native', reason: `检测到 NVIDIA ${gpu.name}，但 NVML 不可用（${nvmlReason}），先用系统级 CPU/内存数据` }
   }
-  if (lhmRunning) {
-    return { source: 'lhm', reason: `LibreHardwareMonitor 的 WMI 传感器已在线，可读取 CPU/GPU 温度与功耗` }
+  // 只有真的查到传感器实例，才推荐切到 lhm —— 否则会丢掉 ADL 提供的 GPU 占用/频率
+  if (lhm.online) {
+    return { source: 'lhm', reason: `LibreHardwareMonitor 的 WMI 传感器已在线（${lhm.sensors} 个），可读取 CPU/GPU 温度与功耗` }
   }
+  const stale = lhm.namespace ? '（WMI 命名空间存在但没有传感器实例，传感器进程未运行）' : ''
   if (adlDllPresent) {
-    return { source: 'native', reason: `检测到 AMD 显示适配器（${gpu.name}），通过 ADL 读取占用与频率；温度需 LibreHardwareMonitor` }
+    return { source: 'native', reason: `检测到 AMD 显示适配器（${gpu.name}），通过 ADL 读取占用与频率；温度需内置温度组件${stale}` }
   }
-  return { source: 'native', reason: `使用系统级真实数据（CPU 占用/频率、内存），无需额外安装` }
+  return { source: 'native', reason: `使用系统级真实数据（CPU 占用/频率、内存），无需额外安装${stale}` }
 }
 
 /** 基于实测可读指标生成解锁建议 */
 function buildHints(
   readable: ReadonlySet<string>,
   profile: Pick<SystemProfile, 'gpu' | 'recommendedSource'>,
-  lhmRunning: boolean
+  lhm: LhmProbeState
 ): string[] {
   const hints: string[] = []
+  // 传感器组件是内置的：提示语要说「会被自动部署」，而不是让用户自己去装一个第三方软件
+  const sensorNote = lhm.online
+    ? '内置温度组件已在线，但这块显卡没有暴露该传感器（多数核显与部分驱动不上报温度）。'
+    : lhm.namespace
+      ? '内置温度组件的 WMI 命名空间存在但没有传感器实例：进程未运行或未提权，重新启用一次即可。'
+      : '温度需要读取主板/显卡传感器，CorePulse 会内置部署对应的传感器组件（首次弹一次管理员授权）。'
   if (!readable.has('gpuTemp')) {
     hints.push(
       profile.gpu.vendor === 'nvidia'
-        ? 'GPU 温度当前读不到：确认 NVIDIA 驱动正常（NVML 数据源）；若已是 NVML，请以管理员身份运行。'
-        : 'GPU 温度当前读不到：AMD 核显/部分驱动不通过 ADL 上报温度。安装 LibreHardwareMonitor 并以管理员身份运行、开启 WMI，即可解锁温度、功耗与风扇转速。'
+        ? `GPU 温度当前读不到：确认 NVIDIA 驱动正常（NVML 数据源）；若已是 NVML，请以管理员身份运行。${sensorNote}`
+        : `GPU 温度当前读不到：AMD 核显/部分驱动不通过 ADL 上报温度。${sensorNote}`
     )
   }
   if (!readable.has('cpuTemp')) {
-    hints.push(lhmRunning
-      ? 'CPU 温度读不到：LibreHardwareMonitor 需以管理员身份运行，且在 Options 中开启 WMI 支持。'
-      : 'CPU 温度读不到：需安装 LibreHardwareMonitor 并开启 WMI（管理员运行），它才能提供 CPU 封装温度。')
+    hints.push(`CPU 温度读不到：操作系统不提供该值，只能由传感器组件读取。${sensorNote}`)
   }
   if (!readable.has('fps')) {
     hints.push('帧率需要 PresentMon 这类 ETW 采集器（尚未接入），因此显示 -- 属正常，其余指标均为真实值。')
@@ -225,7 +247,11 @@ export async function detectSystemProfile(): Promise<SystemProfile> {
 
   const nvmlStatus = nvml.status()
   const adlDllPresent = checkAdlPresent()
-  const lhmRunning = raw?.lhmRunning === true
+  const lhm: LhmProbeState = {
+    online: raw?.lhmRunning === true,
+    namespace: raw?.lhmNamespace === true,
+    sensors: raw?.lhmSensors ?? 0
+  }
 
   const gpuInfo: SystemProfile['gpu'] = {
     name: gpuName,
@@ -236,7 +262,7 @@ export async function detectSystemProfile(): Promise<SystemProfile> {
     driverVersion: chosen?.Driver ?? ''
   }
 
-  const { source, reason } = decideSource(gpuInfo, nvmlStatus.available, nvmlStatus.reason, adlDllPresent, lhmRunning)
+  const { source, reason } = decideSource(gpuInfo, nvmlStatus.available, nvmlStatus.reason, adlDllPresent, lhm)
 
   const backendList = [
     {
@@ -258,8 +284,12 @@ export async function detectSystemProfile(): Promise<SystemProfile> {
     {
       id: 'lhm',
       name: 'LibreHardwareMonitor（WMI 传感器）',
-      available: lhmRunning,
-      reason: lhmRunning ? 'WMI 命名空间在线' : '未检测到运行的 LibreHardwareMonitor 或未开启 WMI'
+      available: lhm.online,
+      reason: lhm.online
+        ? `WMI 传感器在线（${lhm.sensors} 个）`
+        : lhm.namespace
+          ? '命名空间存在但查不到传感器实例：进程未运行或未提权'
+          : '未检测到运行的 LibreHardwareMonitor 或未开启 WMI'
     },
     {
       id: 'native',
@@ -292,7 +322,7 @@ export async function detectSystemProfile(): Promise<SystemProfile> {
     hints: []
   }
 
-  profile.hints = buildHints(new Set<string>(), profile, lhmRunning)
+  profile.hints = buildHints(new Set<string>(), profile, lhm)
   logger.info(`硬件识别：${cpu.name} / ${gpuName} / ${profile.ramGB}GB / 建议数据源 ${source}`)
   return profile
 }

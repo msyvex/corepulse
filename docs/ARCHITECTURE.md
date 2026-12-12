@@ -34,8 +34,10 @@
 8. **开机自启**：打包版通过 `app.setLoginItemSettings({ openAtLogin, path: app.getPath('exe'), args: ['--startup'] })`；检测到 `wasOpenedAtLogin` 或 `--startup` 时主窗口直接 `hide()`，不闪现。开发模式跳过写入，防止把 electron.exe 注册为启动项。
 9. **信息浮窗可关闭**：`general.showNotifications=false` 时主进程 `toast()` 只写日志不广播，渲染层 hook 也同步清空并忽略推送；错误提示不会因此需要用户额外处理，日志仍可追溯。
 10. **自动识别先于配置**：启动后 `AutoConfigService` 异步执行「识别 → 实测采样 → 写配置」，写配置走 `ConfigService.update`，再由既有 `config.onChange` 联动切换数据源与覆盖层，避免出现第二条切换路径。
-    - 识别（`hardware/SystemProfiler.ts`）全部只读：CIM 取 CPU/显卡/内存/显示器，NVML 实际初始化结果与 `atiadlxx.dll` 存在性判断驱动能力，LHM 以 WMI 命名空间是否可查判断。
-    - 能力验证（`HardwareService.probeMetrics`）真实采样两次确认读到数据；目标就是当前数据源时复用运行中实例，避免重复初始化 ADL。
+    - 识别（`hardware/SystemProfiler.ts`）全部只读：CIM 取 CPU/显卡/内存/显示器，NVML 实际初始化结果与 `atiadlxx.dll` 存在性判断驱动能力。
+    - **LHM 在线判定必须数实例**：`root\LibreHardwareMonitor` 命名空间由 WMI Instrumentation 注册，进程退出后仍留在仓库里，只能查通、查不到任何 Sensor 实例。因此 `lhmRunning` 以「Sensor 实例数 > 0」为准；`LhmWmiProvider.start()` 在 0 实例时直接判不可用并抛错。
+    - 能力验证（`HardwareService.probeMetrics`）真实采样两次确认读到数据；目标就是当前数据源时复用运行中实例并把传感器叠加层一起算进去（温度由叠加层补齐，不并入会被误判为读不到）。
+    - **不降级原则**：只有推荐源的实测指标集覆盖本机系统、且确有新增时才切换；否则保留本机系统数据源（切换只会丢掉 ADL 的 GPU 占用/频率）。ADL 为进程级单例（`native/AdlBindings.ts` 的 `adl`），重复初始化会返回 REINITIALIZATION，且 `destroy()` 不再真正释放上下文。
     - 幂等性：`general.autoConfigFingerprint` 记录硬件指纹，指纹不变不覆盖安全阈值与风扇曲线；`autoMetricsKey` 记录指标能力签名，签名不变不重排用户面板。用户手动指定数据源后 `dataSourcePinned=true`，自动配置不再改动该项。
     - 安全底线：自动配置只选后端（`tuning.backend`），**从不**把 `tuning.mode` 切成 `hardware`。
 11. **不伪造指标**：`HardwareSnapshot.values` 为 `Partial<Record<MetricKey, number>>`，读不到即缺字段；`nvml`/`lhm` 数据源共用操作系统级 CPU 采样（`native/CpuSampler.ts`），不再用模拟基线补齐，帧率始终留空。

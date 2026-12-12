@@ -10,6 +10,12 @@ type SampleListener = (snapshot: HardwareSnapshot) => void
 export class HardwareService {
   private readonly registry = new ProviderRegistry()
   private provider: HardwareProvider
+  /**
+   * 本机系统数据源实例（复用）。
+   * AMD ADL 在同一进程内只能初始化一次，重复创建 AdlBindings 会返回 REINITIALIZATION 错误，
+   * 表现为「GPU 占用/频率全部变 --」，所以这个实例必须全流程共享。
+   */
+  private nativeProvider: HardwareProvider | null = null
   private timer: NodeJS.Timeout | null = null
   private historyBuffer: HardwareSnapshot[] = []
   private readonly listeners = new Set<SampleListener>()
@@ -27,7 +33,7 @@ export class HardwareService {
   ) {
     const wanted = config.get().general.dataSource
     if (this.registry.has(wanted)) {
-      this.provider = this.registry.create(wanted)
+      this.provider = wanted === 'native' ? this.nativeOf() : this.registry.create(wanted)
     } else {
       this.notifyError(
         '数据源不可用',
@@ -37,10 +43,35 @@ export class HardwareService {
     }
   }
 
+  /** 取（或懒创建）本机系统数据源实例：ADL 不能重复初始化，必须复用 */
+  private nativeOf(): HardwareProvider {
+    if (!this.nativeProvider) this.nativeProvider = this.registry.create('native')
+    return this.nativeProvider
+  }
+
   start(): void {
-    // 真实后端启动可能失败（无 GPU / 无权限）；异步探测后按需回退到模拟源
+    // 真实后端启动可能失败（无 GPU / 无权限）；异步探测后按需回退
     void this.provider.start().catch((error) => {
       const detail = stripTrailingPunctuation(error instanceof Error ? error.message : String(error))
+      // 回退顺序：本机系统（真实数据，零依赖）→ 模拟源。
+      // 直接跳到模拟源会让用户以为整个监控都是假的，是最不该出现的降级路径。
+      if (this.provider.id !== 'native') {
+        logger.warn(`数据源「${this.provider.id}」启动失败，回退到本机系统数据源:`, detail)
+        void this.provider.stop().catch(() => undefined)
+        const native = this.nativeOf()
+        void native.start().then(() => {
+          this.provider = native
+          this.failureStreak = 0
+          this.emitImmediate()
+          this.notifyError('数据源已切回本机系统', `${detail} 已改用本机系统数据源（CPU / 内存 / AMD GPU 真实读数）。`)
+        }).catch((nativeError) => {
+          logger.warn('本机系统数据源也不可用，回退到模拟源:', nativeError)
+          this.provider = this.registry.create('simulated')
+          void this.provider.start().catch(() => undefined)
+          this.notifyError('数据源不可用', '本机系统数据源也无法读取，已临时启用模拟数据源（非真实读数）。')
+        })
+        return
+      }
       logger.warn('数据源启动失败，回退到模拟源:', detail)
       this.notifyError('数据源启动失败', `${detail} 已自动回退到模拟数据源。`)
       void this.provider.stop().catch(() => undefined)
@@ -165,11 +196,18 @@ export class HardwareService {
     }
 
     if (id === this.provider.id) {
+      // 当前数据源要把传感器叠加层一起算进去：温度是由叠加层补上来的，
+      // 不并入的话即使传感器已就绪，面板也不会把温度加回来。
+      const readMerged = async (): Promise<HardwareSnapshot> => {
+        const snapshot = await this.provider.read()
+        await this.applyOverlay(snapshot)
+        return snapshot
+      }
       collect(this.snapshot())
       for (let i = 0; i < 2; i++) {
         await delay(400)
         try {
-          collect(await this.provider.read())
+          collect(await readMerged())
         } catch {
           break
         }
@@ -179,7 +217,8 @@ export class HardwareService {
 
     if (!this.registry.has(id)) return []
 
-    const temp = this.registry.create(id)
+    const shared = id === 'native'
+    const temp = shared ? this.nativeOf() : this.registry.create(id)
     try {
       await temp.start()
       for (let i = 0; i < 2; i++) {
@@ -189,7 +228,8 @@ export class HardwareService {
     } catch (error) {
       logger.warn(`数据源「${id}」能力探测失败:`, error instanceof Error ? error.message : String(error))
     } finally {
-      await temp.stop().catch(() => undefined)
+      // 本机系统实例是共享的，不能 stop（会把 ADL 上下文销毁掉）
+      if (!shared) await temp.stop().catch(() => undefined)
     }
     return METRIC_KEYS.filter((key) => keys.has(key))
   }
@@ -207,6 +247,12 @@ export class HardwareService {
     if (wasRunning && this.timer) clearInterval(this.timer)
     this.timer = null
 
+    // 已经在这个数据源上：直接返回，避免无谓地 stop/start（ADL 尤其经不起折腾）
+    if (id === this.provider.id && this.registry.has(id)) {
+      if (wasRunning) this.startTimer()
+      return { ok: true, source: id, message: `已在使用的数据源：${this.provider.name}` }
+    }
+
     if (!this.registry.has(id)) {
       this.provider = this.registry.create('simulated')
       const message = `数据源「${id}」尚未接入，已回退到模拟数据源。`
@@ -215,7 +261,7 @@ export class HardwareService {
       return { ok: false, source: 'simulated', message }
     }
 
-    const candidate = this.registry.create(id)
+    const candidate = id === 'native' ? this.nativeOf() : this.registry.create(id)
     try {
       await candidate.start()
       void this.provider.stop()
@@ -229,7 +275,7 @@ export class HardwareService {
     } catch (error) {
       const detail = stripTrailingPunctuation(error instanceof Error ? error.message : String(error))
       this.notifyError('数据源切换失败', `${detail} 已保持原数据源。`)
-      void candidate.stop()
+      if (id !== 'native') void candidate.stop()
       if (wasRunning) this.startTimer()
       return { ok: false, source: this.provider.id, message: detail }
     }

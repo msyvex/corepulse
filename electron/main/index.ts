@@ -126,12 +126,29 @@ const destroyTray = (): void => {
  */
 const autoInstallSensors = async (): Promise<void> => {
   const bridge = sensorBridge
-  if (!bridge) return
-  if (bridge.isInstalled() || bridge.wasDeclined()) return
+  if (!bridge) {
+    logger.warn('温度组件未初始化，跳过自动部署')
+    return
+  }
+  if (bridge.isInstalled()) {
+    logger.info('温度组件已安装，跳过自动部署')
+    return
+  }
+  if (bridge.wasDeclined()) {
+    logger.info('用户已取消过温度组件的授权，跳过自动部署（可在设置页手动启用）')
+    return
+  }
   const report = autoConfigService?.getLastReport()
-  const missingTemp = !report || !report.profile.readableMetrics.includes('cpuTemp')
-  if (!missingTemp) return
-  logger.info('温度类指标不可读，开始自动部署内置温度传感器')
+  // 温度读不到（CPU 或 GPU 任一）就值得部署一次传感器组件
+  const readableNow = new Set(report?.profile.readableMetrics ?? [])
+  const missingTemp = !report || !readableNow.has('cpuTemp') || !readableNow.has('gpuTemp')
+  if (!missingTemp) {
+    logger.info('温度类指标已可读，无需部署温度组件')
+    return
+  }
+  logger.info(
+    `温度类指标不可读（可读: ${[...readableNow].join(',') || '无'}），开始自动部署内置温度传感器`
+  )
   const state = await bridge.install('auto')
   broadcastSensorState(state)
 }
@@ -159,7 +176,13 @@ if (!gotLock) {
     const config = new ConfigService()
     configService = config
     hardware = new HardwareService(config, (title, detail) => toast('error', title, detail))
-    const autoConfig = new AutoConfigService(config, hardware, (title, detail) => toast('warning', title, detail))
+    const autoConfig = new AutoConfigService(
+      config,
+      hardware,
+      (title, detail) => toast('warning', title, detail),
+      // 延迟求值：传感器桥在稍后才创建，闭包里读模块变量即可
+      () => sensorBridge?.getState() ?? null
+    )
     autoConfigService = autoConfig
     const tuning = new TuningService(config, hardware, toast, () => autoConfig.getProfile())
     tuningService = tuning

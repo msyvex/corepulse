@@ -14,6 +14,10 @@ export interface LhmSensor {
   Value: number
 }
 
+/** LHM 命名空间在、但没有传感器实例时的统一说法（Provider / 自动配置 / 界面复用同一句） */
+export const LHM_NO_SENSOR_MESSAGE =
+  'LibreHardwareMonitor 的 WMI 命名空间存在，但查不到任何传感器实例：进程未运行或未以管理员身份运行'
+
 /** PowerShell 侧统一以 JSON 回传结果，避免把原始报错（含命令行、GBK 乱码）直接透给界面 */
 interface LhmProbe {
   ok: boolean
@@ -223,6 +227,14 @@ export class LhmWmiProvider implements HardwareProvider {
   async start(): Promise<void> {
     this.cpu.reset()
     const sensors = await queryLhmSensors(true)
+    // 关键：命名空间能查通 ≠ LHM 在运行。
+    // LHM 0.9.x 通过 WMI Instrumentation 注册命名空间，进程退出后命名空间仍留在
+    // WMI 仓库里，但一个传感器实例都查不到。此时若判为「可用」，自动配置会把数据源
+    // 切到 lhm，而 lhm 只能给出 CPU 占用/频率/内存，反而丢掉 ADL 的 GPU 占用与频率。
+    if (sensors.length === 0) {
+      logger.warn('LibreHardwareMonitor WMI 命名空间存在但没有传感器实例，判为不可用')
+      throw new Error(LHM_NO_SENSOR_MESSAGE)
+    }
     this.ready = true
     logger.info('LibreHardwareMonitor WMI 探测成功，传感器数量:', sensors.length)
   }

@@ -170,6 +170,7 @@ export class SensorBridge {
 
   private async doInstall(reason: 'manual' | 'auto'): Promise<SensorBridgeState> {
     const auto = reason === 'auto'
+    logger.info(`开始部署温度组件（${auto ? '自动' : '手动'}），内置目录: ${this.bundleDir}`)
     this.setState({ status: 'installing', message: '正在部署 LibreHardwareMonitor…' })
 
     try {
