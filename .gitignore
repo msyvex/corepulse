@@ -12,3 +12,4 @@ release-*/
 .github-token
 *.pem
 *.pfx
+*.tsbuildinfo
