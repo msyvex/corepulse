@@ -84,7 +84,7 @@ export class AutoConfigService {
       // 系统计数器都读不到属于极端情况（如被安全软件拦截），此时只能给出演示源
       target = 'simulated'
       readable = await this.hardware.probeMetrics('simulated')
-      profile.reason = '本机所有真实数据源均不可用，已临时启用演示数据源，请检查系统权限或安全软件限制。'
+      profile.reason = '本机所有真实数据源均不可用，已临时启用模拟数据源（非真实读数）；请检查系统权限或安全软件限制，恢复后点「立即重新识别」即可切回真实数据。'
     }
 
     profile.recommendedSource = target

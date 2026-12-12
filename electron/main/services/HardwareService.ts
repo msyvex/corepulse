@@ -102,7 +102,7 @@ export class HardwareService {
   setStress(enabled: boolean): void {
     this.stress = enabled
     this.provider.setStress?.(enabled)
-    logger.info('压力演示模式:', enabled ? '开启' : '关闭')
+    logger.info('压力测试模式:', enabled ? '开启' : '关闭')
   }
 
   isStress(): boolean {

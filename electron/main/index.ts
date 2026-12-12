@@ -186,7 +186,7 @@ if (!gotLock) {
       stressMode: () => {
         const enabled = !hardware?.isStress()
         hardware?.setStress(enabled)
-        toast('info', enabled ? '压力演示已开启' : '压力演示已关闭')
+        toast('info', enabled ? '压力测试已开启' : '压力测试已关闭')
       },
       lockOverlay: () => {
         const clickThrough = !config.get().overlay.clickThrough

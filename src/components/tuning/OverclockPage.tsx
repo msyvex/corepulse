@@ -61,7 +61,7 @@ export function OverclockPage({ config, saving, latest, appliedAt, mode, onSaveC
           <><strong>硬件模式：</strong>方案将写入 NVIDIA 驱动层（功耗墙 + 频率偏移），写入前需二次确认；不刷写固件，重启后恢复默认。可随时回滚。</>
         ) : (
           <>
-            <strong>仅校验模式（dry-run）：</strong>当前方案只做参数校验并保存配置，不会实际超频或修改电压。
+            <strong>仅校验模式（dry-run）：</strong>当前方案只做参数校验并保存配置，不会实际超频或修改电压。<br />监控与仪表盘不受影响，采样始终是真实读数。
             {reasons.length > 0 && <>原因：{reasons.join('、')}。</>}
             {onOpenSettings && (
               <button type="button" className="notice-action" onClick={onOpenSettings}>去设置启用</button>

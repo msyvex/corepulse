@@ -56,7 +56,7 @@ export function OverlayApp() {
           </div>
         )
       })}
-      {latest.stress && <div className="ov-stress">压力演示</div>}
+      {latest.stress && <div className="ov-stress">压力测试</div>}
     </div>
   )
 }

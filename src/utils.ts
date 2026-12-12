@@ -9,7 +9,7 @@ export function dryRunReasons(config: AppConfig): string[] {
   const reasons: string[] = []
   if (config.tuning.mode === 'dry-run') reasons.push('调校模式为 dry-run')
   if (config.tuning.backend === 'none') reasons.push('未启用调校后端')
-  if (config.general.demoMode) reasons.push('「演示模式」开关开启')
+  if (config.general.demoMode) reasons.push('「仅校验模式」开关开启（只影响写入，不影响监控）')
   if (config.general.dataSource === 'simulated') reasons.push('数据源为模拟源')
   return reasons
 }

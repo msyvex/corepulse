@@ -71,7 +71,7 @@ export function FanCurvePage({ config, appliedAt, onApply, onOpenSettings }: Fan
           <><strong>硬件模式：</strong>曲线将写入 NVIDIA 驱动层（软件插值近似风扇曲线），写入前需二次确认；不刷写固件，重启后恢复默认。</>
         ) : (
           <>
-            <strong>仅校验模式（dry-run）：</strong>当前曲线只做参数校验与模拟应用，不会写入驱动。
+            <strong>仅校验模式（dry-run）：</strong>当前曲线只做参数校验并保存，不会写入驱动。<br />监控与仪表盘不受影响，采样始终是真实读数。
             {reasons.length > 0 && <>原因：{reasons.join('、')}。</>}
             {onOpenSettings && (
               <button type="button" className="notice-action" onClick={onOpenSettings}>去设置启用</button>

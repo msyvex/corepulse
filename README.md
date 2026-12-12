@@ -31,13 +31,13 @@ npm run preview    # 预览构建产物
 npm run dist       # 打包 Windows exe（先构建，再生成安装包 + 便携版）
 ```
 
-### Windows 打包产物（`release-v9/`）
+### Windows 打包产物（`release-v10/`）
 
 | 文件 | 说明 |
 | --- | --- |
-| `CorePulse-0.6.0-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
-| `CorePulse-0.6.0-portable.exe` | 免安装便携版，双击即可运行 |
-| `CorePulse-0.6.0-x64.exe.blockmap` | 增量更新用的块映射 |
+| `CorePulse-0.6.1-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
+| `CorePulse-0.6.1-portable.exe` | 免安装便携版，双击即可运行 |
+| `CorePulse-0.6.1-x64.exe.blockmap` | 增量更新用的块映射 |
 | `win-unpacked/CorePulse.exe` | 未压缩目录，便于调试（打包中断时可能不完整） |
 
 > 若二次打包时环境阻止清理旧目录，可修改 `package.json` 的 `build.directories.output`（如改为 `release-v7`）后再打包；也可用 `electron-builder --win portable --config.directories.output=release-v6` 单独补某个目标。

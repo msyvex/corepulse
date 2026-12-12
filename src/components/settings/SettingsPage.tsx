@@ -233,10 +233,10 @@ export function SettingsPage({
               <option value="native">本机系统（真实 CPU / 内存 / AMD GPU · 零依赖）</option>
               <option value="nvml">NVIDIA NVML（真实 GPU · 需 N 卡驱动）</option>
               <option value="lhm">LibreHardwareMonitor（WMI 真实传感器 · 需安装 LHM）</option>
-              <option value="simulated">模拟数据源（演示用，非真实数据）</option>
+              <option value="simulated">模拟数据源（仅供界面演示，非真实数据）</option>
             </select>
           </label>
-          <div className="hint">当前生效数据源：{sourceLabel}。{switching && ' 正在切换…'}{config.general.dataSourcePinned ? '已手动指定，自动识别不会改动此项。' : '由自动识别管理，可在上方关闭自动配置。'}切换失败会自动保持原数据源，并提示具体原因。</div>
+          <div className="hint">当前生效数据源：{sourceLabel}。监控读数始终来自真实硬件接口，只有「写入硬件」会被跳过。{switching && ' 正在切换…'}{config.general.dataSourcePinned ? '已手动指定，自动识别不会改动此项。' : '由自动识别管理，可在上方关闭自动配置。'}切换失败会自动保持原数据源，并提示具体原因。</div>
           <div className="notice">
             <strong>本机系统（推荐）：</strong>零依赖，开箱即用真实数据 —— CPU 占用与频率、内存占用来自操作系统，AMD 显卡的占用与核心/显存频率来自 ADL 驱动接口。读不到的指标（如 AMD 核显温度、帧率）会显示 <code>--</code>，不会用假数据填充。
           </div>
@@ -247,7 +247,7 @@ export function SettingsPage({
             <strong>LibreHardwareMonitor（LHM）：</strong>可读取 CPU/GPU 真实传感器，需要三个前置条件 —— ① 本机已安装 LHM；② 以管理员身份运行 LHM；③ 在 Options 中开启 WMI 支持（不同版本入口略有差异）。三者缺一都会连接失败，错误提示会指出具体缺哪一项。
           </div>
           <label className="switch-row">
-            <span>演示模式（强制调校为 dry-run，不写入硬件）</span>
+            <span>仅校验模式（参数校验后保存，不写硬件；不影响监控数据）</span>
             <input type="checkbox" checked={draft.general.demoMode} onChange={(e) => setGeneral({ demoMode: e.target.checked })} />
           </label>
         </section>
@@ -274,7 +274,7 @@ export function SettingsPage({
           <label className="field" style={{ marginTop: 12 }}>
             <span>调校模式</span>
             <select value={draft.tuning.mode} onChange={(e) => setTuning({ mode: e.target.value as AppConfig['tuning']['mode'] })}>
-              <option value="dry-run">演示模式（仅校验与保存）</option>
+              <option value="dry-run">仅校验（参数校验后保存，不写硬件）</option>
               <option value="hardware">硬件模式（写入驱动层，需确认）</option>
             </select>
           </label>
@@ -343,7 +343,7 @@ export function SettingsPage({
           <h3>全局快捷键</h3>
           <div className="hotkey-row"><span>显示 / 隐藏覆盖层</span><HotkeyInput value={draft.hotkeys.toggleOverlay} onChange={(v) => setHotkey('toggleOverlay', v)} /></div>
           <div className="hotkey-row"><span>切换超频方案</span><HotkeyInput value={draft.hotkeys.cycleProfile} onChange={(v) => setHotkey('cycleProfile', v)} /></div>
-          <div className="hotkey-row"><span>压力演示开关</span><HotkeyInput value={draft.hotkeys.stressMode} onChange={(v) => setHotkey('stressMode', v)} /></div>
+          <div className="hotkey-row"><span>压力测试开关</span><HotkeyInput value={draft.hotkeys.stressMode} onChange={(v) => setHotkey('stressMode', v)} /></div>
           <div className="hotkey-row"><span>锁定 / 解锁覆盖层</span><HotkeyInput value={draft.hotkeys.lockOverlay} onChange={(v) => setHotkey('lockOverlay', v)} /></div>
           <div className="hint">点击输入框后直接按下组合键。若被其他软件占用，会在界面上提示。</div>
         </section>

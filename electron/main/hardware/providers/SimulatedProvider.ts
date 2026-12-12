@@ -11,7 +11,7 @@ const jitter = (amp: number) => (Math.random() - 0.5) * 2 * amp
  */
 export class SimulatedProvider implements HardwareProvider {
   readonly id = 'simulated'
-  readonly name = '模拟数据源（演示模式）'
+  readonly name = '模拟数据源（仅供界面演示）'
 
   private stress = false
   private tick = 0

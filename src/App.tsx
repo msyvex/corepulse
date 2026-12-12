@@ -19,7 +19,7 @@ type Page = 'dashboard' | 'panels' | 'fan' | 'oc' | 'settings'
 function sourceLabelFor(source?: string): string {
   switch (source) {
     case 'native': return '本机系统（真实 CPU / 内存 / GPU）'
-    case 'simulated': return '模拟数据源（演示，非真实数据）'
+    case 'simulated': return '模拟数据源（非真实数据）'
     case 'nvml': return 'NVIDIA NVML（真实 GPU）'
     case 'lhm': case 'wmi': return 'LibreHardwareMonitor（真实传感器）'
     default: return '初始化中'
@@ -90,7 +90,7 @@ export default function App() {
             </button>
           ))}
           <div className="sidebar-foot">
-            <div>版本 0.6.0</div>
+            <div>版本 0.6.1</div>
             <div>{sourceLabelFor(latest?.source)} · {config.tuning.mode === 'hardware' ? '硬件模式' : '安全模式'}</div>
           </div>
         </aside>

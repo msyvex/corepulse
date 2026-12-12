@@ -62,7 +62,7 @@ export function registerIpc({ config, hardware, tuning, autoConfig, overlay, not
   })
   ipcMain.handle(IPC.STRESS_SET, (_event, enabled: boolean) => {
     hardware.setStress(Boolean(enabled))
-    notify('info', Boolean(enabled) ? '压力演示已开启' : '压力演示已关闭')
+    notify('info', Boolean(enabled) ? '压力测试已开启' : '压力测试已关闭')
     return hardware.isStress()
   })
 

@@ -111,6 +111,21 @@ export class TuningService {
     return null
   }
 
+  /**
+   * 当前为何跳过硬件写入：把配置状态翻译成一句人话。
+   * 提示里绝不能只说「演示模式」—— 会被理解成监控数据也是假的。
+   */
+  private dryRunNote(): string {
+    const cfg = this.config.get()
+    if (cfg.general.demoMode) return '「仅校验模式」开关已开启，参数只校验不写入'
+    const profile = this.getProfile()
+    if (profile && profile.gpu.vendor !== 'nvidia') {
+      return `${profile.gpu.name || '本机显卡'} 未提供可写入的调校接口（NVIDIA NVML 不适用），参数只校验不写入`
+    }
+    if (cfg.tuning.backend === 'none') return '未选择硬件写入后端，参数只校验不写入'
+    return '调校模式为「仅校验」，参数只校验不写入'
+  }
+
   /** 硬件写入前的安全确认闸门 */
   private needsConfirmation(backend: TuningBackend, confirmed: boolean): boolean {
     const t = this.config.get().tuning
@@ -147,9 +162,15 @@ export class TuningService {
       this.watchdog.sync()
       const hardware = backend.id === 'nvml'
       const message = curve.enabled
-        ? `风扇曲线已应用（${hardware ? '硬件' : '演示'}模式）`
+        ? hardware ? '风扇曲线已写入驱动（硬件模式）' : '风扇曲线已保存（仅校验）'
         : '风扇曲线已停用（恢复自动）'
-      this.notify('success', message, hardware ? '已写入驱动层设置，可通过「回滚」恢复默认。' : '演示模式下未实际写入硬件。')
+      this.notify(
+        'success',
+        message,
+        hardware
+          ? '已写入驱动层设置，可通过「回滚」恢复默认。'
+          : `${this.dryRunNote()}；采样与仪表盘用的仍是真实读数。`
+      )
       logger.info('风扇曲线:', JSON.stringify(curve.points))
       return { ok: true, message, code: 'ok' }
     } catch (error) {
@@ -193,8 +214,10 @@ export class TuningService {
       const hardware = backend.id === 'nvml'
       this.notify(
         'success',
-        `已切换方案「${profile.name}」${hardware ? '（硬件模式）' : '（演示模式）'}`,
-        hardware ? '已写入驱动层设置，可通过「回滚」恢复默认。' : '参数已校验通过，未实际写入硬件。'
+        `已切换方案「${profile.name}」· ${hardware ? '硬件写入' : '仅校验'}`,
+        hardware
+          ? '已写入驱动层设置，可通过「回滚」恢复默认。'
+          : `${this.dryRunNote()}；参数已校验通过并保存，采样与仪表盘用的仍是真实读数。`
       )
       logger.info('超频方案:', profile.name, JSON.stringify(profile))
       return { ok: true, message: `已切换方案「${profile.name}」`, code: 'ok' }

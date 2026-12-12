@@ -24,7 +24,7 @@ export function Dashboard({ config, latest, history, stress, tuning, onToggleStr
     <div className="page dashboard-page">
       <div className="hero">
         <div className="hero-main">
-          <div className="hero-label">实时帧率 · {latest?.source === 'simulated' ? '演示数据' : '硬件数据'}</div>
+          <div className="hero-label">实时帧率 · {latest?.source === 'simulated' ? '模拟数据（非真实）' : '真实硬件'}</div>
           <div className="hero-value" style={{ color: fpsColor }}>
             {formatValue('fps', latest?.values.fps)}<span>FPS</span>
           </div>
@@ -41,7 +41,7 @@ export function Dashboard({ config, latest, history, stress, tuning, onToggleStr
             {config.overlay.visible ? '隐藏覆盖层' : '显示覆盖层'}
           </button>
           <button className={`btn ${stress ? 'btn-warn' : ''}`} onClick={onToggleStress}>
-            {stress ? '停止压力演示' : '压力演示'}
+            {stress ? '停止压力测试' : '压力测试'}
           </button>
           <button className="btn" onClick={onNextProfile}>方案：{profile?.name ?? '默认'} →</button>
         </div>
@@ -62,7 +62,7 @@ export function Dashboard({ config, latest, history, stress, tuning, onToggleStr
         <div className="status-item">
           <span className="status-dot ok" />
           <span>数据源</span>
-          <strong>{latest?.source === 'simulated' ? '模拟数据源（演示）' : latest?.source === 'native' ? '本机系统（真实）' : latest?.source ?? '等待数据'}</strong>
+          <strong>{latest?.source === 'simulated' ? '模拟数据源（非真实）' : latest?.source === 'native' ? '本机系统（真实）' : latest?.source ?? '等待数据'}</strong>
         </div>
         <div className="status-item">
           <span className={`status-dot ${tempState(latest?.values.gpuTemp, METRICS.gpuTemp).dot}`} />
