@@ -35,9 +35,9 @@ export class HardwareService {
   start(): void {
     // 真实后端启动可能失败（无 GPU / 无权限）；异步探测后按需回退到模拟源
     void this.provider.start().catch((error) => {
-      const detail = error instanceof Error ? error.message : String(error)
+      const detail = stripTrailingPunctuation(error instanceof Error ? error.message : String(error))
       logger.warn('数据源启动失败，回退到模拟源:', detail)
-      this.notifyError('数据源启动失败', `${detail}。已自动回退到模拟数据源。`)
+      this.notifyError('数据源启动失败', `${detail} 已自动回退到模拟数据源。`)
       void this.provider.stop().catch(() => undefined)
       this.provider = this.registry.create('simulated')
       void this.provider.start().catch(() => undefined)
@@ -146,8 +146,8 @@ export class HardwareService {
       logger.info(message)
       return { ok: true, source: candidate.id, message }
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      this.notifyError('数据源切换失败', `${detail}。已保持原数据源。`)
+      const detail = stripTrailingPunctuation(error instanceof Error ? error.message : String(error))
+      this.notifyError('数据源切换失败', `${detail} 已保持原数据源。`)
       void candidate.stop()
       if (wasRunning) this.startTimer()
       return { ok: false, source: this.provider.id, message: detail }
@@ -159,4 +159,9 @@ function emptySnapshot(source: string): HardwareSnapshot {
   const values = {} as Record<MetricKey, number>
   for (const key of METRIC_KEYS) values[key] = 0
   return { t: Date.now(), source, values }
+}
+
+/** 去掉末尾标点，拼接提示语时不会出现「。。」 */
+function stripTrailingPunctuation(text: string): string {
+  return text.replace(/[\s。．.！!？?，,；;]+$/u, '')
 }

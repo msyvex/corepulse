@@ -106,6 +106,7 @@ export default function App() {
             <FanCurvePage
               config={config} appliedAt={tuning.fan.appliedAt}
               onApply={(curve: FanCurve, confirmed?: boolean) => window.api.applyFanCurve(curve, confirmed)}
+              onOpenSettings={() => setPage('settings')}
             />
           )}
           {page === 'oc' && (
@@ -114,6 +115,7 @@ export default function App() {
               mode={tuning.overclock.mode} onSaveConfig={update}
               onApply={(id, confirmed) => window.api.applyProfile(id, confirmed)}
               onRollback={() => window.api.rollbackTuning()}
+              onOpenSettings={() => setPage('settings')}
             />
           )}
           {page === 'settings' && (

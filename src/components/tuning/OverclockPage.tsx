@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppConfig, ConfigUpdateResult, HardwareSnapshot, OcProfile, TuningResult } from '../../../electron/shared/types'
+import { dryRunReasons } from '../../utils'
 import { RiskConfirmDialog } from '../common/RiskConfirmDialog'
 
 interface OverclockPageProps {
@@ -11,9 +12,10 @@ interface OverclockPageProps {
   onSaveConfig: (patch: unknown) => Promise<ConfigUpdateResult>
   onApply: (id: string, confirmed?: boolean) => Promise<TuningResult>
   onRollback: () => Promise<TuningResult>
+  onOpenSettings?: () => void
 }
 
-export function OverclockPage({ config, saving, latest, appliedAt, mode, onSaveConfig, onApply, onRollback }: OverclockPageProps) {
+export function OverclockPage({ config, saving, latest, appliedAt, mode, onSaveConfig, onApply, onRollback, onOpenSettings }: OverclockPageProps) {
   const [profiles, setProfiles] = useState<OcProfile[]>(config.overclock.profiles)
   const [activeId, setActiveId] = useState(config.overclock.activeProfileId)
   const [pending, setPending] = useState<string | null>(null)
@@ -22,6 +24,7 @@ export function OverclockPage({ config, saving, latest, appliedAt, mode, onSaveC
   useEffect(() => setActiveId(config.overclock.activeProfileId), [config.overclock.activeProfileId])
 
   const hardwareMode = config.tuning.mode === 'hardware' && config.tuning.backend === 'nvml' && !config.general.demoMode
+  const reasons = hardwareMode ? [] : dryRunReasons(config)
 
   const submit = async (id: string, confirmed: boolean) => {
     const result = await onApply(id, confirmed)
@@ -57,7 +60,13 @@ export function OverclockPage({ config, saving, latest, appliedAt, mode, onSaveC
         {hardwareMode ? (
           <><strong>硬件模式：</strong>方案将写入 NVIDIA 驱动层（功耗墙 + 频率偏移），写入前需二次确认；不刷写固件，重启后恢复默认。可随时回滚。</>
         ) : (
-          <><strong>演示模式：</strong>所有参数仅做校验并保存配置，不会实际超频或修改电压。切换硬件模式需在「设置 → 硬件调校后端」中配置。</>
+          <>
+            <strong>仅校验模式（dry-run）：</strong>当前方案只做参数校验并保存配置，不会实际超频或修改电压。
+            {reasons.length > 0 && <>原因：{reasons.join('、')}。</>}
+            {onOpenSettings && (
+              <button type="button" className="notice-action" onClick={onOpenSettings}>去设置启用</button>
+            )}
+          </>
         )}
       </div>
 
@@ -103,10 +112,18 @@ export function OverclockPage({ config, saving, latest, appliedAt, mode, onSaveC
           <div className="safety-row"><span>当前 GPU 温度</span><strong>{latest?.values.gpuTemp?.toFixed(0) ?? '--'}°C / 上限 {safety.maxGpuTempC}°C</strong></div>
           <div className="safety-row"><span>当前 CPU 温度</span><strong>{latest?.values.cpuTemp?.toFixed(0) ?? '--'}°C / 上限 {safety.maxCpuTempC}°C</strong></div>
           <div className="safety-row"><span>方案状态</span><strong>{activeId === profile.id ? '当前方案' : '未应用'}</strong></div>
-          <div className="safety-row"><span>应用模式</span><strong>{mode === 'hardware' ? '硬件（驱动层）' : '演示（dry-run）'}</strong></div>
+          <div className="safety-row">
+            <span>应用模式</span>
+            <strong>
+              {hardwareMode ? '硬件（驱动层）' : mode === 'hardware' ? '硬件（未就绪）' : '仅校验（dry-run）'}
+            </strong>
+          </div>
+          {!hardwareMode && reasons.length > 0 && (
+            <div className="safety-row"><span>未写入原因</span><strong>{reasons.join('、')}</strong></div>
+          )}
           {appliedAt && <div className="applied-at">上次应用：{new Date(appliedAt).toLocaleTimeString()}</div>}
           <button className="btn btn-primary full" onClick={() => void apply()} disabled={saving}>
-            {saving ? '保存中…' : '校验并应用方案'}
+            {saving ? '保存中…' : hardwareMode ? '保存并写入驱动' : '保存并校验方案'}
           </button>
           {hardwareMode && <button className="btn btn-ghost full" onClick={() => void onRollback()}>回滚到安全状态</button>}
           <p className="hint">应用前会校验偏移范围与实时温度；任一项超限将拒绝应用并给出提示。</p>

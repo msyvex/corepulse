@@ -1,5 +1,18 @@
-import type { MetricKey, MetricMeta } from '../electron/shared/types'
+import type { AppConfig, MetricKey, MetricMeta } from '../electron/shared/types'
 import { METRICS } from '../electron/shared/types'
+
+/**
+ * 当前为什么处于 dry-run（仅校验）模式。
+ * 提示文案必须跟着实际配置走，否则用户会误以为功能失效。
+ */
+export function dryRunReasons(config: AppConfig): string[] {
+  const reasons: string[] = []
+  if (config.tuning.mode === 'dry-run') reasons.push('调校模式为 dry-run')
+  if (config.tuning.backend === 'none') reasons.push('未启用调校后端')
+  if (config.general.demoMode) reasons.push('「演示模式」开关开启')
+  if (config.general.dataSource === 'simulated') reasons.push('数据源为模拟源')
+  return reasons
+}
 
 export function statusColor(meta: MetricMeta, value: number): string {
   if (value >= meta.critical) return '#f87171'

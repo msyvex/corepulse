@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { AppConfig, FanCurve, FanPoint, TuningResult } from '../../../electron/shared/types'
+import { dryRunReasons } from '../../utils'
 import { RiskConfirmDialog } from '../common/RiskConfirmDialog'
 
 interface FanCurvePageProps {
   config: AppConfig
   appliedAt: number | null
   onApply: (curve: FanCurve, confirmed?: boolean) => Promise<TuningResult>
+  onOpenSettings?: () => void
 }
 
 const W = 420
@@ -18,7 +20,7 @@ const PH = H - PY - 34
 const toX = (temp: number) => PX + ((temp - 20) / 80) * PW
 const toY = (pct: number) => PY + PH - (pct / 100) * PH
 
-export function FanCurvePage({ config, appliedAt, onApply }: FanCurvePageProps) {
+export function FanCurvePage({ config, appliedAt, onApply, onOpenSettings }: FanCurvePageProps) {
   const [points, setPoints] = useState<FanPoint[]>(config.fan.points)
   const [enabled, setEnabled] = useState(config.fan.enabled)
   const [selected, setSelected] = useState(0)
@@ -28,6 +30,7 @@ export function FanCurvePage({ config, appliedAt, onApply }: FanCurvePageProps) 
   useEffect(() => setEnabled(config.fan.enabled), [config.fan.enabled])
 
   const hardwareMode = config.tuning.mode === 'hardware' && config.tuning.backend === 'nvml' && !config.general.demoMode
+  const reasons = hardwareMode ? [] : dryRunReasons(config)
 
   const submit = async (curve: FanCurve, confirmed: boolean) => {
     const result = await onApply(curve, confirmed)
@@ -67,7 +70,13 @@ export function FanCurvePage({ config, appliedAt, onApply }: FanCurvePageProps) 
         {hardwareMode ? (
           <><strong>硬件模式：</strong>曲线将写入 NVIDIA 驱动层（软件插值近似风扇曲线），写入前需二次确认；不刷写固件，重启后恢复默认。</>
         ) : (
-          <><strong>演示模式说明：</strong>当前曲线仅做参数校验与模拟应用，不会写入显卡固件或驱动。若温度超过安全阈值，应用会被拦截。</>
+          <>
+            <strong>仅校验模式（dry-run）：</strong>当前曲线只做参数校验与模拟应用，不会写入驱动。
+            {reasons.length > 0 && <>原因：{reasons.join('、')}。</>}
+            {onOpenSettings && (
+              <button type="button" className="notice-action" onClick={onOpenSettings}>去设置启用</button>
+            )}
+          </>
         )}
       </div>
 
@@ -129,7 +138,7 @@ export function FanCurvePage({ config, appliedAt, onApply }: FanCurvePageProps) 
           </div>
 
           <button className="btn btn-primary full" onClick={() => void submit({ enabled, points }, false)}>
-            应用风扇曲线
+            {hardwareMode ? '应用风扇曲线（写入驱动）' : '保存并校验曲线'}
           </button>
           {appliedAt && <div className="applied-at">上次应用：{new Date(appliedAt).toLocaleTimeString()}</div>}
         </div>

@@ -92,12 +92,12 @@ export function SettingsPage({ config, sourceLabel, saving, backends, probing, o
               <option value="lhm">LibreHardwareMonitor（WMI 真实传感器）</option>
             </select>
           </label>
-          <div className="hint">当前生效数据源：{sourceLabel}。{switching && ' 正在切换…'}</div>
+          <div className="hint">当前生效数据源：{sourceLabel}。{switching && ' 正在切换…'}切换失败会自动保持原数据源，并提示具体原因。</div>
           <div className="notice">
-            <strong>NVML 数据源：</strong>读取 NVIDIA 驱动的真实 GPU 温度 / 占用 / 功耗 / 频率 / 风扇；CPU 与 FPS 仍为模拟基线（后续可叠加 LHM）。无需管理员权限，只读安全。
+            <strong>NVIDIA NVML：</strong>读取 NVIDIA 驱动的真实 GPU 温度 / 占用 / 功耗 / 频率 / 风扇；CPU 与 FPS 仍为模拟基线（后续可叠加 LHM）。无需管理员权限，只读安全。
           </div>
           <div className="notice">
-            <strong>LibreHardwareMonitor：</strong>需自行安装 LHM、以管理员身份运行，并在 Options 开启 WMI 支持。可读取 CPU/GPU 真实传感器。
+            <strong>LibreHardwareMonitor（LHM）：</strong>可读取 CPU/GPU 真实传感器，需要三个前置条件 —— ① 本机已安装 LHM；② 以管理员身份运行 LHM；③ 在 Options 中开启 WMI 支持（不同版本入口略有差异）。三者缺一都会连接失败，错误提示会指出具体缺哪一项。
           </div>
           <label className="switch-row">
             <span>演示模式（强制调校为 dry-run，不写入硬件）</span>
