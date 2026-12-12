@@ -13,3 +13,4 @@ release-*/
 *.pem
 *.pfx
 *.tsbuildinfo
+.tmp/
