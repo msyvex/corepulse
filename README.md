@@ -1,5 +1,7 @@
 # CorePulse
 
+[![最新版本](https://img.shields.io/github/v/release/msyvex/corepulse?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/msyvex/corepulse/releases) [![下载量](https://img.shields.io/github/downloads/msyvex/corepulse/total)](https://github.com/msyvex/corepulse/releases)
+
 面向游戏场景的桌面硬件监控与调校中心。参考 [MSI Afterburner](https://www.msi.com/Landing/afterburner) 的监控/调校思路与 [Pavise-Game](https://github.com/dulaiduwang003/Pavise-Game) 的游戏内叠加思路，提供：
 
 - **实时硬件监控**：帧率、帧生成时间、CPU/GPU 温度、占用、功耗、频率、风扇、显存、内存等
@@ -28,16 +30,36 @@ npm run preview    # 预览构建产物
 npm run dist       # 打包 Windows exe（先构建，再生成安装包 + 便携版）
 ```
 
-### Windows 打包产物（`release-v4/`）
+### Windows 打包产物（`release-v5/` 与 `release-v6/`）
 
 | 文件 | 说明 |
 | --- | --- |
-| `CorePulse-0.1.0-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
-| `CorePulse-0.1.0-portable.exe` | 免安装便携版，双击即可运行 |
-| `CorePulse-0.1.0-x64.exe.blockmap` | 增量更新用的块映射 |
-| `win-unpacked/CorePulse.exe` | 未压缩目录，便于调试 |
+| `CorePulse-0.4.0-x64.exe` | NSIS 安装版，可选择安装目录、创建桌面与开始菜单快捷方式 |
+| `CorePulse-0.4.0-portable.exe` | 免安装便携版，双击即可运行 |
+| `CorePulse-0.4.0-x64.exe.blockmap` | 增量更新用的块映射 |
+| `win-unpacked/CorePulse.exe` | 未压缩目录，便于调试（打包中断时可能不完整） |
 
-> 若二次打包时环境阻止清理旧目录，可修改 `package.json` 的 `build.directories.output`（如改为 `release-v5`）后再打包。
+> 若二次打包时环境阻止清理旧目录，可修改 `package.json` 的 `build.directories.output`（如改为 `release-v6`）后再打包；也可用 `electron-builder --win portable --config.directories.output=release-v6` 单独补某个目标。
+
+### 发布到 GitHub（每个版本一个 Release）
+
+仓库：<https://github.com/msyvex/corepulse> · 版本列表：<https://github.com/msyvex/corepulse/releases>
+
+版本号遵循语义化版本，**每次发布必须递增 `package.json` 的 `version`**，脚本据此生成 tag、Release 标题与产物匹配规则：
+
+```bash
+# 1. 改版本号（如 0.4.0 → 0.5.0），并写 docs/release-notes/v0.5.0.md
+# 2. 重新构建打包
+env -u ELECTRON_RUN_AS_NODE ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ npm run dist
+
+# 3. 发布：建仓库 → 提交推送 → 打 tag → 建 Release → 上传 exe
+GITHUB_TOKEN=<你的 PAT> node scripts/publish-github.mjs
+```
+
+- 脚本只上传文件名以 `CorePulse-<当前版本>` 开头的产物，因此不同版本的 Release 互不混淆。
+- 发布说明取自 `docs/release-notes/v<版本>.md`，并自动追加产物 SHA-256 校验值。
+- GitHub 已禁用密码认证，必须使用 Personal Access Token（classic 勾选 `repo`）。
+- 若 `git push` 报 `CRYPT_E_NO_REVOCATION_CHECK`，执行 `git config --global http.sslBackend schannel && git config --global http.schannelCheckRevoke false`。
 
 打包未配置代码签名证书，Windows 首次运行可能弹出 SmartScreen 提示，选择「更多信息 → 仍要运行」即可。打包脚本使用国内镜像下载 NSIS/7zip 资源；若在离线环境打包，需预先缓存 electron-builder binaries。
 
