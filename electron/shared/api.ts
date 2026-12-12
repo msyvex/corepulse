@@ -1,0 +1,42 @@
+import type {
+  AppConfig,
+  BackendStatus,
+  ConfigUpdateResult,
+  FanCurve,
+  HardwareSnapshot,
+  OcProfile,
+  ToastMessage,
+  TuningResult,
+  TuningState
+} from './types'
+
+/** preload 通过 contextBridge 暴露给渲染层的唯一接口 */
+export interface CorePulseApi {
+  getConfig(): Promise<AppConfig>
+  updateConfig(patch: unknown): Promise<ConfigUpdateResult>
+  resetConfig(): Promise<AppConfig>
+  getSnapshot(): Promise<HardwareSnapshot>
+  getHistory(): Promise<HardwareSnapshot[]>
+  onMetrics(callback: (snapshot: HardwareSnapshot) => void): () => void
+  onConfigChanged(callback: (config: AppConfig) => void): () => void
+  onToast(callback: (message: ToastMessage) => void): () => void
+  onTuningState(callback: (state: TuningState) => void): () => void
+  toggleOverlay(): Promise<boolean>
+  moveOverlay(dx: number, dy: number): Promise<void>
+  setStress(enabled: boolean): Promise<boolean>
+  /** confirmed：用户已阅读并确认硬件写入风险。硬件模式下首次调用会返回 confirm-required */
+  applyFanCurve(curve: FanCurve, confirmed?: boolean): Promise<TuningResult>
+  applyProfile(id: string, confirmed?: boolean): Promise<TuningResult>
+  nextProfile(): Promise<OcProfile | null>
+  probeBackends(): Promise<BackendStatus[]>
+  rollbackTuning(): Promise<TuningResult>
+  switchDataSource(id: string): Promise<{ ok: boolean; source: string; message: string }>
+  minimize(): void
+  close(): void
+}
+
+declare global {
+  interface Window {
+    api: CorePulseApi
+  }
+}

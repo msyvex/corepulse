@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+release/
+release-*/
+*.log
+.DS_Store
+.vscode/
+*.local
+
+# 发布用临时文件与密钥
+.github-token
+*.pem
+*.pfx

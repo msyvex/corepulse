@@ -1,0 +1,77 @@
+{
+  "name": "corepulse",
+  "version": "0.4.0",
+  "private": true,
+  "author": "msyvex <18501995834@163.com>",
+  "description": "CorePulse - 游戏硬件状态监控、游戏内覆盖层与散热/超频调校中心",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "dist": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.corepulse.desktop",
+    "productName": "CorePulse",
+    "copyright": "Copyright © 2026 CorePulse",
+    "directories": {
+      "output": "release-v5"
+    },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "!**/*.map"
+    ],
+    "electronDist": "node_modules/electron/dist",
+    "asarUnpack": [
+      "**/node_modules/koffi/**/*.node",
+      "**/node_modules/koffi/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "CorePulse-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "CorePulse"
+    },
+    "portable": {
+      "artifactName": "CorePulse-${version}-portable.${ext}"
+    }
+  },
+  "dependencies": {
+    "koffi": "^3.5.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^2.3.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}
