@@ -7,20 +7,69 @@
     "minimizeToTray": true,
     "showNotifications": true,
     "pollIntervalMs": 1000,
-    "dataSource": "simulated",
+    "dataSource": "native",
     "demoMode": true,
-    "historySize": 90
+    "historySize": 90,
+    "configVersion": 2
   },
   "dashboard": {
     "panels": [
-      { "id": "p-fps", "metric": "fps", "title": "实时帧率", "style": "number", "span": 2 },
-      { "id": "p-cput", "metric": "cpuTemp", "title": "处理器温度", "style": "gauge", "span": 1 },
-      { "id": "p-gput", "metric": "gpuTemp", "title": "显卡温度", "style": "gauge", "span": 1 },
-      { "id": "p-cpul", "metric": "cpuLoad", "title": "处理器占用", "style": "spark", "span": 1 },
-      { "id": "p-gpul", "metric": "gpuLoad", "title": "显卡占用", "style": "spark", "span": 1 },
-      { "id": "p-frametime", "metric": "frameTime", "title": "帧生成时间", "style": "bar", "span": 2 },
-      { "id": "p-gpupwr", "metric": "gpuPower", "title": "显卡功耗", "style": "number", "span": 1 },
-      { "id": "p-gpufan", "metric": "gpuFan", "title": "显卡风扇", "style": "bar", "span": 1 }
+      {
+        "id": "p-fps",
+        "metric": "fps",
+        "title": "实时帧率",
+        "style": "number",
+        "span": 2
+      },
+      {
+        "id": "p-cput",
+        "metric": "cpuTemp",
+        "title": "处理器温度",
+        "style": "gauge",
+        "span": 1
+      },
+      {
+        "id": "p-gput",
+        "metric": "gpuTemp",
+        "title": "显卡温度",
+        "style": "gauge",
+        "span": 1
+      },
+      {
+        "id": "p-cpul",
+        "metric": "cpuLoad",
+        "title": "处理器占用",
+        "style": "spark",
+        "span": 1
+      },
+      {
+        "id": "p-gpul",
+        "metric": "gpuLoad",
+        "title": "显卡占用",
+        "style": "spark",
+        "span": 1
+      },
+      {
+        "id": "p-frametime",
+        "metric": "frameTime",
+        "title": "帧生成时间",
+        "style": "bar",
+        "span": 2
+      },
+      {
+        "id": "p-gpupwr",
+        "metric": "gpuPower",
+        "title": "显卡功耗",
+        "style": "number",
+        "span": 1
+      },
+      {
+        "id": "p-gpufan",
+        "metric": "gpuFan",
+        "title": "显卡风扇",
+        "style": "bar",
+        "span": 1
+      }
     ]
   },
   "overlay": {
@@ -32,7 +81,13 @@
     "scale": 1,
     "clickThrough": true,
     "layout": "horizontal",
-    "metrics": ["fps", "gpuTemp", "gpuLoad", "cpuTemp", "cpuLoad"]
+    "metrics": [
+      "fps",
+      "gpuTemp",
+      "gpuLoad",
+      "cpuTemp",
+      "cpuLoad"
+    ]
   },
   "hotkeys": {
     "toggleOverlay": "CommandOrControl+Shift+O",
@@ -53,18 +108,54 @@
   "fan": {
     "enabled": false,
     "points": [
-      { "temp": 30, "pct": 28 },
-      { "temp": 50, "pct": 42 },
-      { "temp": 65, "pct": 60 },
-      { "temp": 75, "pct": 78 },
-      { "temp": 85, "pct": 100 }
+      {
+        "temp": 30,
+        "pct": 28
+      },
+      {
+        "temp": 50,
+        "pct": 42
+      },
+      {
+        "temp": 65,
+        "pct": 60
+      },
+      {
+        "temp": 75,
+        "pct": 78
+      },
+      {
+        "temp": 85,
+        "pct": 100
+      }
     ]
   },
   "overclock": {
     "profiles": [
-      { "id": "stock", "name": "默认", "gpuCoreOffsetMHz": 0, "gpuMemOffsetMHz": 0, "cpuRatio": 0, "powerLimitPct": 100 },
-      { "id": "balanced", "name": "均衡", "gpuCoreOffsetMHz": 60, "gpuMemOffsetMHz": 100, "cpuRatio": 2, "powerLimitPct": 106 },
-      { "id": "performance", "name": "性能", "gpuCoreOffsetMHz": 120, "gpuMemOffsetMHz": 200, "cpuRatio": 4, "powerLimitPct": 112 }
+      {
+        "id": "stock",
+        "name": "默认",
+        "gpuCoreOffsetMHz": 0,
+        "gpuMemOffsetMHz": 0,
+        "cpuRatio": 0,
+        "powerLimitPct": 100
+      },
+      {
+        "id": "balanced",
+        "name": "均衡",
+        "gpuCoreOffsetMHz": 60,
+        "gpuMemOffsetMHz": 100,
+        "cpuRatio": 2,
+        "powerLimitPct": 106
+      },
+      {
+        "id": "performance",
+        "name": "性能",
+        "gpuCoreOffsetMHz": 120,
+        "gpuMemOffsetMHz": 200,
+        "cpuRatio": 4,
+        "powerLimitPct": 112
+      }
     ],
     "activeProfileId": "stock",
     "safety": {

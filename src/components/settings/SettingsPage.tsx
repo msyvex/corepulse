@@ -87,12 +87,16 @@ export function SettingsPage({ config, sourceLabel, saving, backends, probing, o
           <label className="field">
             <span>数据源</span>
             <select value={draft.general.dataSource} onChange={(e) => void changeSource(e.target.value as DataSourceId)}>
-              <option value="simulated">模拟数据源（演示）</option>
+              <option value="native">本机系统（真实 CPU / 内存 / AMD GPU · 零依赖）</option>
               <option value="nvml">NVIDIA NVML（真实 GPU · 需 N 卡驱动）</option>
-              <option value="lhm">LibreHardwareMonitor（WMI 真实传感器）</option>
+              <option value="lhm">LibreHardwareMonitor（WMI 真实传感器 · 需安装 LHM）</option>
+              <option value="simulated">模拟数据源（演示用，非真实数据）</option>
             </select>
           </label>
           <div className="hint">当前生效数据源：{sourceLabel}。{switching && ' 正在切换…'}切换失败会自动保持原数据源，并提示具体原因。</div>
+          <div className="notice">
+            <strong>本机系统（推荐）：</strong>零依赖，开箱即用真实数据 —— CPU 占用与频率、内存占用来自操作系统，AMD 显卡的占用与核心/显存频率来自 ADL 驱动接口。读不到的指标（如 AMD 核显温度、帧率）会显示 <code>--</code>，不会用假数据填充。
+          </div>
           <div className="notice">
             <strong>NVIDIA NVML：</strong>读取 NVIDIA 驱动的真实 GPU 温度 / 占用 / 功耗 / 频率 / 风扇；CPU 与 FPS 仍为模拟基线（后续可叠加 LHM）。无需管理员权限，只读安全。
           </div>

@@ -39,12 +39,12 @@ export const METRICS: Record<MetricKey, MetricMeta> = {
 
 export const METRIC_KEYS = Object.keys(METRICS) as MetricKey[]
 
-/** 一次硬件采样 */
+/** 一次硬件采样。values 允许缺字段：读不到的指标不伪造，界面显示 -- */
 export interface HardwareSnapshot {
   t: number
   source: string
   stress?: boolean
-  values: Record<MetricKey, number>
+  values: Partial<Record<MetricKey, number>>
 }
 
 export type PanelStyle = 'number' | 'bar' | 'gauge' | 'spark'
@@ -91,6 +91,8 @@ export interface AppConfig {
     dataSource: DataSourceId
     demoMode: boolean
     historySize: number
+    /** 配置结构版本，用于升级时的自动迁移（v2 起默认真实数据源） */
+    configVersion: number
   }
   tuning: TuningConfig
   dashboard: { panels: DashboardPanel[] }
@@ -143,7 +145,7 @@ export interface TuningResult {
 }
 
 /** 数据源标识。simulated 为演示；nvml/lhm 为真实数据源 */
-export type DataSourceId = 'simulated' | 'wmi' | 'lhm' | 'nvml'
+export type DataSourceId = 'native' | 'simulated' | 'wmi' | 'lhm' | 'nvml'
 
 /** 硬件调校后端能力（用于 UI 展示与写入前判断） */
 export interface BackendCapabilities {

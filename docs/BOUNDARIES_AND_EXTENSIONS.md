@@ -6,13 +6,17 @@
 
 | 能力 | 已实现后端 | 来源 / 机制 | 权限 |
 | --- | --- | --- | --- |
+| CPU 占用/频率、内存占用 | `native`（默认） | Node `os.cpus()` 时间差、`os.totalmem - freemem` | 零依赖免提权 |
+| AMD GPU 占用/核心频率/显存频率 | `native`（默认） | AMD ADL `atiadlxx.dll`（koffi FFI） | 只读免提权 |
+| AMD GPU 温度/风扇 | 通常不可用 | ADL Overdrive5 在 APU 上返回 `NOT_SUPPORTED(-100)`；独显视驱动而定 | — |
 | GPU 温度/占用/风扇/功耗/频率/显存 | `nvml` | NVIDIA NVML（公开 C API，经 koffi FFI） | 只读免提权 |
-| CPU/GPU 通用传感器 | `lhm` | LibreHardwareMonitor 的 WMI 命名空间 | 需管理员运行 LHM |
+| CPU/GPU 通用传感器（含 CPU 温度） | `lhm` | LibreHardwareMonitor 的 WMI 命名空间 | 需管理员运行 LHM |
 | GPU 风扇转速 | `nvml` TuningBackend | `nvmlDeviceSetFanSpeed_v2` | 通常需管理员 |
 | GPU 功耗墙 | `nvml` TuningBackend | `nvmlDeviceSetPowerManagementLimit` | 通常需管理员 |
 | GPU 核心/显存频率偏移 | `nvml` TuningBackend | `nvmlDeviceSetGpcClkVfOffset` / `MemClkVfOffset`（已弃用 API） | 通常需管理员 |
-| 游戏帧率 FPS | 仍为模拟基线 | NVML/LHM 均不提供帧率 | 需 PresentMon 等外部采集器 |
-| CPU 频率/内存 | LHM 提供真实值；NVML 模式为模拟基线 | 依数据源而定 | — |
+| 游戏帧率 FPS | 未实现 | NVML/LHM/ADL 均不提供帧率；界面显示 `--` | 需 PresentMon 等外部采集器 |
+
+> **不伪造数据的约定**：任何数据源读不到的指标一律从 `HardwareSnapshot.values` 中缺省，界面渲染为 `--` 并在状态条标注「未知」。模拟数据源是唯一会填满所有指标的来源，其 `source` 固定为 `simulated`，界面上明确标注「演示」。
 
 **明确不做**：不刷写 VBIOS / 显卡固件。固件刷写无公开厂商 SDK 支持，失败会永久损坏显卡，且属于恶意软件持久化的常见手段，不在本工具范围内。所有驱动层写入重启后由驱动恢复默认。
 

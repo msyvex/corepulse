@@ -12,7 +12,7 @@
 - **常驻托盘与开机自启**：关闭/最小化隐藏到托盘、单击托盘恢复、托盘菜单退出、随 Windows 登录静默启动
 - **异常提示**：快捷键冲突、配置写盘失败、数据源不可用、采样连续失败、参数越界等（可一键关闭浮窗）
 
-> **v0.2 已接入真实驱动层后端**：NVIDIA NVML 可读取真实 GPU 传感器（温度/占用/功耗/频率/风扇/显存），并在二次确认后写入风扇、功耗墙与频率偏移；LibreHardwareMonitor 的 WMI 可读 CPU/GPU 通用传感器。默认仍为模拟数据源 + dry-run 安全模式，需手动切换。**不刷写固件 / VBIOS**。详见「功能边界」与 `docs/BOUNDARIES_AND_EXTENSIONS.md`。
+> **默认数据源是真实硬件**：v0.5 起默认使用「本机系统」数据源 —— CPU 占用/频率、内存占用、AMD GPU 占用/频率均为真实读数（零依赖）。旧配置在升级时会被自动迁移到该数据源。温度类指标仅在驱动或 LibreHardwareMonitor 上报时才显示，读不到就显示 `--`，不会用假数据填充。**不刷写固件 / VBIOS**。详见「功能边界」与 `docs/BOUNDARIES_AND_EXTENSIONS.md`。
 
 ---
 
@@ -138,7 +138,8 @@ GITHUB_TOKEN=<你的 PAT> node scripts/publish-github.mjs
 | 配置服务 | `services/ConfigService.ts` | 默认值合并、深合并补丁、临时文件+rename 原子写、变更订阅 |
 | 硬件服务 | `services/HardwareService.ts` | 定时采样、历史环形缓冲、失败退避提示、压力模式 |
 | 数据源抽象 | `hardware/provider.ts` + `ProviderRegistry.ts` | 统一 `HardwareProvider` 接口，工厂注册，缺源自动回退 |
-| 模拟数据源 | `hardware/providers/SimulatedProvider.ts` | 无驱动环境下生成拟真数据 |
+| 本机数据源（默认） | `providers/NativeProvider.ts` + `native/AdlBindings.ts` | 零依赖：os 读 CPU/内存，AMD ADL 读真实 GPU 占用/频率 |
+| 模拟数据源 | `hardware/providers/SimulatedProvider.ts` | 演示用，生成拟真数据（非真实读数） |
 | NVML 数据源 | `hardware/native/NvmlBindings.ts` + `providers/NvmlProvider.ts` | koffi FFI 读取 NVIDIA 驱动真实 GPU 传感器 |
 | LHM 数据源 | `hardware/providers/LhmWmiProvider.ts` | PowerShell 查询 LibreHardwareMonitor WMI |
 | 快捷键服务 | `services/HotkeyService.ts` | 全局注册/注销，冲突与无效组合提示 |
@@ -183,7 +184,7 @@ GITHUB_TOKEN=<你的 PAT> node scripts/publish-github.mjs
 - **查看实时状态**：进入仪表盘 → 卡片每 1s 刷新；温度达到 warn/critical 时数字变色；状态条给出总结。
 - **自定义面板**：数据面板 → 修改标题/数据项/样式/宽度或增删排序 → 勾选覆盖层指标 → 保存布局 → 配置立即生效。
 - **使用覆盖层**：游戏中按 `Ctrl+Shift+O` 显隐；`Ctrl+Shift+L` 切换鼠标穿透（解锁后可拖动位置）；设置页调整透明度、缩放、坐标、横纵布局。
-- **切换真实数据源**：设置 → 数据源选「NVIDIA NVML」或「LibreHardwareMonitor」→ 立即生效；无 GPU / 未装 LHM 时自动回退并提示。
+- **切换真实数据源**：设置 → 数据源默认就是「本机系统」，无需任何第三方软件；有 N 卡可切「NVIDIA NVML」拿温度/功耗/风扇，装了 LHM 可切「LibreHardwareMonitor」拿 CPU 温度；切换失败会自动保持原数据源并提示原因。
 - **启用硬件调校**：设置 → 硬件调校后端确认「可用」→ 调校模式切到「硬件模式」→ 选择 `nvml` → 关闭演示模式（写 NVML 通常需管理员运行）。
 - **调风扇**：风扇曲线 → 编辑节点 → 应用；硬件模式下弹出风险对话框，勾选已知晓后写入，可由看门狗按温度持续调整。
 - **切超频方案**：超频调校 → 编辑参数 → 应用（硬件模式同样二次确认）；或按 `Ctrl+Shift+P` 轮转；温度越界或偏移超限会拒绝应用。可随时点「回滚到安全状态」。
@@ -196,11 +197,11 @@ GITHUB_TOKEN=<你的 PAT> node scripts/publish-github.mjs
 
 ## 5. 功能边界
 
-1. **默认仍为模拟 + dry-run**。需手动切换数据源与硬件模式；`general.demoMode=true` 会强制 dry-run。
-2. **真实 GPU 监控仅限 NVIDIA NVML / LHM**。无 N 卡或未装 LHM 时自动回退模拟源并提示；CPU/FPS 在 NVML 模式下仍为模拟基线。
+1. **默认数据源为真实读数的「本机系统」**，但只覆盖它能拿到的指标：CPU 占用/频率、内存占用、AMD GPU 占用/频率。CPU/GPU 温度、功耗、显存占用、帧率需要额外来源，缺失时界面显示 `--`（不伪造）。调校仍默认 dry-run，需在设置里显式切到硬件模式。
+2. **真实 GPU 监控分三条路**：AMD 走 ADL（只读占用/频率，核显温度通常不可读）；NVIDIA 走 NVML（温度/功耗/风扇齐全，需 N 卡驱动）；任意显卡要温度可装 LibreHardwareMonitor 走 WMI。
 3. **不刷写固件 / VBIOS**。硬件写入只经公开 NVML API 修改驱动层设置，重启后由驱动恢复默认。固件刷写无公开 SDK 且风险极高，明确不在范围内。
 4. **部分写入能力受驱动限制**。频率偏移 API 已弃用、风扇写入常需管理员与手动策略；失败会给出中文原因并自动回滚。
-5. **未实现帧率钩子**。FPS 来自模拟数据源；真实帧率需要 PresentMon ETW / ReShade / 游戏 API。
+5. **未实现帧率钩子**。FPS 需要 PresentMon ETW / ReShade / 游戏 API 等外部采集器，接入前一律显示 `--`，模拟源下才是演示数值。
 6. **不做反作弊规避**。覆盖层是普通透明窗口，可能被反作弊识别；不提供任何绕过检测的能力。
 7. **快捷键为全局注册**，与游戏或其他软件冲突时会提示，需手动更换。
 8. **安全机制**：写前二次确认 + 超温看门狗自动回滚 + 退出回滚；但真实超频仍有风险，请自行谨慎设置阈值。

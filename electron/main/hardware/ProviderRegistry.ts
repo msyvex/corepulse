@@ -2,6 +2,7 @@ import type { HardwareProvider } from './provider'
 import { SimulatedProvider } from './providers/SimulatedProvider'
 import { NvmlProvider } from './providers/NvmlProvider'
 import { LhmWmiProvider } from './providers/LhmWmiProvider'
+import { NativeProvider } from './providers/NativeProvider'
 
 /**
  * 数据源注册中心。接入真实后端时：
@@ -13,6 +14,8 @@ export class ProviderRegistry {
   private readonly factories = new Map<string, () => HardwareProvider>()
 
   constructor() {
+    // native 为零依赖的真实数据源，作为默认；simulated 保留用于演示与对比
+    this.register('native', () => new NativeProvider())
     this.register('simulated', () => new SimulatedProvider())
     this.register('nvml', () => new NvmlProvider())
     this.register('lhm', () => new LhmWmiProvider())

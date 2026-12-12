@@ -46,12 +46,13 @@ export function OverlayApp() {
       <div className="ov-brand">CP</div>
       {config.overlay.metrics.map((key) => {
         const meta = METRICS[key]
-        const value = latest.values[key] ?? 0
-        const color = statusColor(meta, value)
+        const raw = latest.values[key]
+        // 读不到的指标显示 --，不用 0 冒充
+        const color = raw === undefined ? 'rgba(148,163,184,0.75)' : statusColor(meta, raw)
         return (
           <div className={`ov-item ${key === 'fps' ? 'ov-fps' : ''}`} key={key}>
             <span className="ov-label">{meta.short}</span>
-            <span className="ov-value" style={{ color }}>{formatValue(key, value)}<small>{meta.unit}</small></span>
+            <span className="ov-value" style={{ color }}>{formatValue(key, raw)}<small>{meta.unit}</small></span>
           </div>
         )
       })}

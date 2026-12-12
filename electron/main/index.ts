@@ -98,6 +98,14 @@ if (!gotLock) {
     const tuning = new TuningService(config, hardware, toast)
     tuningService = tuning
 
+    if (config.migratedFromDemo) {
+      toast(
+        'info',
+        '已切换到真实数据源',
+        '检测到旧版配置使用的是模拟数据源，已自动切换为「本机系统」数据源：CPU 占用/频率、内存占用、AMD GPU 占用/频率来自真实硬件。温度与帧率需要额外组件，详见设置页说明。'
+      )
+    }
+
     overlay = new OverlayWindow(config.get())
     registerIpc({ config, hardware, tuning, overlay, notify: toast, canStayInTray })
 

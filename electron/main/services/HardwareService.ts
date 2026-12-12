@@ -1,5 +1,4 @@
-import type { HardwareSnapshot, MetricKey } from '../../shared/types'
-import { METRIC_KEYS } from '../../shared/types'
+import type { HardwareSnapshot } from '../../shared/types'
 import { ProviderRegistry } from '../hardware/ProviderRegistry'
 import type { HardwareProvider } from '../hardware/provider'
 import { logger } from '../utils/logger'
@@ -155,10 +154,9 @@ export class HardwareService {
   }
 }
 
+/** 首帧尚未采样时返回空值集：界面显示 --，不伪造 0 */
 function emptySnapshot(source: string): HardwareSnapshot {
-  const values = {} as Record<MetricKey, number>
-  for (const key of METRIC_KEYS) values[key] = 0
-  return { t: Date.now(), source, values }
+  return { t: Date.now(), source, values: {} }
 }
 
 /** 去掉末尾标点，拼接提示语时不会出现「。。」 */
