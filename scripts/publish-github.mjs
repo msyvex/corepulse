@@ -165,13 +165,8 @@ async function main() {
   }
   git(['branch', '-M', 'main'])
 
-  // 3. tag
-  let hasTag = true
-  try {
-    gitOut(['rev-parse', tag])
-  } catch {
-    hasTag = false
-  }
+  // 3. tag（用 tag -l 判断，避免 rev-parse 在 tag 不存在时输出歧义提示）
+  const hasTag = gitOut(['tag', '-l', tag]) !== ''
   if (!hasTag) {
     git(['tag', '-a', tag, '-m', `CorePulse ${tag}`])
     console.log(`✓ 已创建 tag ${tag}`)
