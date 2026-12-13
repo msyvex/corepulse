@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types'
 import { METRICS } from '../../shared/types'
 import { detectSystemProfile } from '../hardware/SystemProfiler'
+import { getDiagnosis } from '../hardware/SensorDiagnosis'
 import { logger } from '../utils/logger'
 import type { ConfigService } from './ConfigService'
 import type { HardwareService } from './HardwareService'
@@ -239,16 +240,22 @@ function buildHints(
   const set = new Set(readable)
   const hints: string[] = []
   // 传感器组件是内置的，提示语必须按它的真实状态写，不能再让用户去装第三方软件
+  const diagnosis = getDiagnosis()
   const sensorNote = (): string => {
     switch (sensor?.status) {
       case 'ready':
-        return '内置温度组件已就绪，但这块显卡/主板没有暴露该传感器（多数核显与部分 AMD 驱动不上报温度）。'
+        if (diagnosis.needsElevation) {
+          return '内置温度组件在运行，但缺管理员权限，温度通道恒为 0 —— 在「设置 → 温度传感器」点「以管理员身份重启」即可读到。'
+        }
+        return diagnosis.cpuChannel || diagnosis.gpuChannel
+          ? '内置温度组件已就绪，但这块显卡/主板没有暴露该温度通道（多数核显与部分 AMD 驱动不上报温度）。'
+          : '内置温度组件已就绪，但本机没有暴露温度通道（AMD 核显/移动平台常见），温度类指标只能显示 --。'
       case 'installing':
         return '内置温度组件正在部署（首次会弹一次管理员授权），完成后温度类指标会自动补上。'
       case 'installed':
         return '内置温度组件已安装但尚未上报传感器，可能需要重启一次 CorePulse，或允许系统的驱动安装提示。'
       case 'needs-admin':
-        return '内置温度组件需要管理员授权：右键 CorePulse 选「以管理员身份运行」后再点一次「启用温度传感器」。'
+        return '内置温度组件缺少管理员权限（温度通道恒为 0）：在「设置 → 温度传感器」点「以管理员身份重启」即可，无需重启 CorePulse。'
       case 'declined':
         return '你上次取消了内置温度组件的授权，可在「设置 → 温度传感器」中重新启用。'
       case 'failed':

@@ -269,13 +269,23 @@ export function SettingsPage({
           </div>
           <div className="auto-actions">
             <button className="btn btn-primary" disabled={sensors.busy} onClick={() => void sensors.install()}>
-              {sensors.busy ? '部署中…' : sensors.state.status === 'ready' ? '重新部署' : '启用温度传感器'}
+              {sensors.busy
+                ? '部署中…'
+                : sensors.state.status === 'needs-admin'
+                  ? '以管理员身份重启'
+                  : sensors.state.status === 'ready' || sensors.state.status === 'installed'
+                    ? '重新部署'
+                    : '启用温度传感器'}
             </button>
             {(sensors.state.status === 'ready' || sensors.state.status === 'installed') && (
               <button className="btn" disabled={sensors.busy} onClick={() => void sensors.uninstall()}>卸载</button>
             )}
             {sensors.state.status === 'ready' && (
-              <span className="muted">温度 / 风扇 / 功耗已叠加到当前数据源，可作为面板指标</span>
+              <span className="muted">
+                {sensors.state.message.includes('没有暴露温度通道')
+                  ? '本机没有温度通道，温度类指标只能显示 --'
+                  : '温度 / 风扇 / 功耗已叠加到当前数据源，可作为面板指标'}
+              </span>
             )}
           </div>
         </section>

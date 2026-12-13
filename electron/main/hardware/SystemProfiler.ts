@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import type { DataSourceId, GpuTier, SystemProfile } from '../../shared/types'
 import { logger } from '../utils/logger'
 import { nvml } from './native/NvmlBindings'
+import { recordDiagnosis } from './SensorDiagnosis'
 
 const execFileAsync = promisify(execFile)
 
@@ -40,6 +41,9 @@ interface RawProbe {
   lhmRunning?: boolean
   lhmNamespace?: boolean
   lhmSensors?: number
+  lhmTempUsable?: boolean
+  lhmCpuChannel?: boolean
+  lhmGpuChannel?: boolean
   gpus?: RawGpu[]
 }
 
@@ -74,6 +78,19 @@ const PS_SCRIPT = [
   // 但 Sensor 实例数为 0；只有实例数 > 0 才算「真的在线」。
   '  try { $lhmItems = @(Get-CimInstance -Namespace "root/LibreHardwareMonitor" -ClassName Sensor -ErrorAction Stop); $lhmNamespace = $true; $lhmSensors = $lhmItems.Count } catch { $lhmNamespace = $false; $lhmSensors = 0 }',
   '  if ($lhmSensors -gt 0) { $lhm = $true }',
+  // 有传感器实例还不够：未提权时温度通道会全部返回 0，必须看有没有真的读到温度
+  '  $lhmTempUsable = $false',
+  '  $lhmCpuChannel = $false',
+  '  $lhmGpuChannel = $false',
+  '  foreach ($s in $lhmItems) {',
+  '    if ([string]$s.SensorType -ne "Temperature") { continue }',
+  '    $id = [string]$s.Identifier',
+  '    if ($id -match "cpu") { $lhmCpuChannel = $true }',
+  '    if ($id -match "gpu") { $lhmGpuChannel = $true }',
+  // 只认 CPU/GPU 温度：NVMe 温度不需要管理员权限也能读到，拿它当「温度可读」会误判
+  '    if ($id -notmatch "cpu" -and $id -notmatch "gpu") { continue }',
+  '    try { $tv = [double]$s.Value; if ($tv -gt 0 -and $tv -le 150) { $lhmTempUsable = $true } } catch { }',
+  '  }',
   '  @{',
   '    ok = $true',
   '    osCaption = [string]$os.Caption',
@@ -87,6 +104,9 @@ const PS_SCRIPT = [
   '    lhmRunning = $lhm',
   '    lhmNamespace = $lhmNamespace',
   '    lhmSensors = [int]$lhmSensors',
+  '    lhmTempUsable = $lhmTempUsable',
+  '    lhmCpuChannel = $lhmCpuChannel',
+  '    lhmGpuChannel = $lhmGpuChannel',
   '    gpus = $gpus',
   '  } | ConvertTo-Json -Compress -Depth 5',
   '} catch {',
@@ -155,11 +175,17 @@ async function readWindowsHardware(): Promise<RawProbe | null> {
   }
 }
 
-/** 传感器组件的探测结果：在线 ≠ 命名空间存在 */
+/** 传感器组件的探测结果：在线 ≠ 命名空间存在，也 ≠ 温度可读 */
 interface LhmProbeState {
   online: boolean
   namespace: boolean
   sensors: number
+  /** 真的读到有效温度 */
+  tempUsable: boolean
+  cpuChannel: boolean
+  gpuChannel: boolean
+  /** 有温度通道但值恒为 0：组件缺管理员权限 */
+  needsElevation: boolean
 }
 
 /** 推理出建议的数据源与依据 */
@@ -177,8 +203,14 @@ function decideSource(
     return { source: 'native', reason: `检测到 NVIDIA ${gpu.name}，但 NVML 不可用（${nvmlReason}），先用系统级 CPU/内存数据` }
   }
   // 只有真的查到传感器实例，才推荐切到 lhm —— 否则会丢掉 ADL 提供的 GPU 占用/频率
-  if (lhm.online) {
+  if (lhm.online && lhm.tempUsable) {
     return { source: 'lhm', reason: `LibreHardwareMonitor 的 WMI 传感器已在线（${lhm.sensors} 个），可读取 CPU/GPU 温度与功耗` }
+  }
+  if (lhm.needsElevation) {
+    return {
+      source: 'native',
+      reason: `LibreHardwareMonitor 在线（${lhm.sensors} 个传感器），但缺少管理员权限，温度恒为 0：先保留本机系统数据源，授权后温度才会补齐`
+    }
   }
   const stale = lhm.namespace ? '（WMI 命名空间存在但没有传感器实例，传感器进程未运行）' : ''
   if (adlDllPresent) {
@@ -194,12 +226,16 @@ function buildHints(
   lhm: LhmProbeState
 ): string[] {
   const hints: string[] = []
-  // 传感器组件是内置的：提示语要说「会被自动部署」，而不是让用户自己去装一个第三方软件
-  const sensorNote = lhm.online
-    ? '内置温度组件已在线，但这块显卡没有暴露该传感器（多数核显与部分驱动不上报温度）。'
-    : lhm.namespace
-      ? '内置温度组件的 WMI 命名空间存在但没有传感器实例：进程未运行或未提权，重新启用一次即可。'
-      : '温度需要读取主板/显卡传感器，CorePulse 会内置部署对应的传感器组件（首次弹一次管理员授权）。'
+  // 「有没有传感器」「读不读得到」是两件事：未提权时传感器上百个、温度恒为 0
+  const sensorNote = lhm.needsElevation
+    ? '内置温度组件在运行，但没有管理员权限，温度通道恒为 0 —— 在「设置 → 温度传感器」点「以管理员身份重启」即可读到。'
+    : lhm.tempUsable
+      ? '内置温度组件已在线，但这块显卡没有暴露该温度通道（多数核显与部分驱动不上报温度）。'
+      : lhm.online
+        ? '内置温度组件已在线，但温度通道尚未上报有效值，可稍等几秒或点「立即重新识别并配置」。'
+        : lhm.namespace
+          ? '内置温度组件的 WMI 命名空间存在但没有传感器实例：进程未运行或未提权，重新启用一次即可。'
+          : '温度需要读取主板/显卡传感器，CorePulse 会内置部署对应的传感器组件（首次弹一次管理员授权）。'
   if (!readable.has('gpuTemp')) {
     hints.push(
       profile.gpu.vendor === 'nvidia'
@@ -250,8 +286,23 @@ export async function detectSystemProfile(): Promise<SystemProfile> {
   const lhm: LhmProbeState = {
     online: raw?.lhmRunning === true,
     namespace: raw?.lhmNamespace === true,
-    sensors: raw?.lhmSensors ?? 0
+    sensors: raw?.lhmSensors ?? 0,
+    tempUsable: raw?.lhmTempUsable === true,
+    cpuChannel: raw?.lhmCpuChannel === true,
+    gpuChannel: raw?.lhmGpuChannel === true,
+    needsElevation:
+      raw?.lhmRunning === true &&
+      raw?.lhmTempUsable !== true &&
+      (raw?.lhmCpuChannel === true || raw?.lhmGpuChannel === true)
   }
+  recordDiagnosis({
+    online: lhm.online,
+    count: lhm.sensors,
+    cpuChannel: lhm.cpuChannel,
+    gpuChannel: lhm.gpuChannel,
+    tempUsable: lhm.tempUsable,
+    needsElevation: lhm.needsElevation
+  })
 
   const gpuInfo: SystemProfile['gpu'] = {
     name: gpuName,
@@ -286,7 +337,9 @@ export async function detectSystemProfile(): Promise<SystemProfile> {
       name: 'LibreHardwareMonitor（WMI 传感器）',
       available: lhm.online,
       reason: lhm.online
-        ? `WMI 传感器在线（${lhm.sensors} 个）`
+        ? lhm.needsElevation
+          ? `WMI 传感器在线（${lhm.sensors} 个），但缺管理员权限，温度恒为 0`
+          : `WMI 传感器在线（${lhm.sensors} 个）${lhm.tempUsable ? '' : '，温度通道未上报有效值'}`
         : lhm.namespace
           ? '命名空间存在但查不到传感器实例：进程未运行或未提权'
           : '未检测到运行的 LibreHardwareMonitor 或未开启 WMI'

@@ -5,6 +5,8 @@ import { app } from 'electron'
 import { promisify } from 'node:util'
 import type { MetricKey, SensorBridgeState } from '../../shared/types'
 import { queryLhmSensors, metricsFromSensors } from '../hardware/providers/LhmWmiProvider'
+import { diagnoseLhm, recordDiagnosis, type SensorDiagnosis } from '../hardware/SensorDiagnosis'
+import { isElevated } from '../utils/elevation'
 import { logger } from '../utils/logger'
 
 const execFileAsync = promisify(execFile)
@@ -12,24 +14,20 @@ const execFileAsync = promisify(execFile)
 /** 传感器桥自带的 LHM 版本：0.9.5 起官方删除了 WMI 命名空间，0.9.4 是最后一个可用 WMI 的版本 */
 const BUNDLED_VERSION = '0.9.4'
 const TASK_NAME = 'CorePulseSensors'
+/**
+ * 外部命令一律用 System32 的绝对路径。
+ * 裸命令名在开发环境会被 Git 自带的同名工具抢走（例如 coreutils 的 whoami，
+ * 会把 /groups 当成多余参数直接报错），打包后则依赖 PATH，行为不一致。
+ */
+const SYS32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+const PS_EXE = path.join(SYS32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+const SCHTASKS = path.join(SYS32, 'schtasks.exe')
+const CMD = path.join(SYS32, 'cmd.exe')
+const TASKKILL = path.join(SYS32, 'taskkill.exe')
 /** 传感器刷新缓存：WMI 查询约 200~400ms，不必跟随 1.5s 采样每次重查 */
 const CACHE_MS = 2000
 
 type Notify = (level: 'info' | 'success' | 'warning' | 'error', title: string, detail?: string) => void
-
-/**
- * 判断当前进程是否已是管理员。
- * 用「能否写 System32\drivers\etc\hosts」探测：普通用户拿不到写权限，也不需要新建文件。
- */
-function isElevated(): boolean {
-  try {
-    const hosts = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts')
-    fs.accessSync(hosts, fs.constants.W_OK)
-    return true
-  } catch {
-    return false
-  }
-}
 
 /**
  * 温度传感器桥：把 LibreHardwareMonitor 变成「随 CorePulse 自动装好并常驻」的组件。
@@ -44,7 +42,10 @@ function isElevated(): boolean {
 export class SensorBridge {
   private state: SensorBridgeState
   private cache: { at: number; values: Partial<Record<MetricKey, number>> } | null = null
+  private diagnosis: SensorDiagnosis | null = null
   private installPromise: Promise<SensorBridgeState> | null = null
+  /** 提权重启每次启动只尝试一次，避免反复弹授权 */
+  private recoverTried = false
 
   constructor(
     private readonly notify: Notify,
@@ -134,14 +135,21 @@ export class SensorBridge {
   /** 已安装但没在跑时顺手拉起；不弹 UAC（走计划任务或继承已有权限） */
   async ensureRunning(): Promise<SensorBridgeState> {
     if (!this.isInstalled()) return this.getState()
-    if (await this.probeReady()) return this.readinessState()
+    if (await this.probeReady()) {
+      const state = await this.readinessState()
+      // 组件在跑、温度通道却在报 0：这是权限问题，直接自愈一次，不让用户自己找原因
+      if (state.status === 'needs-admin' && !this.recoverTried && !this.wasDeclined()) {
+        return this.recoverElevation()
+      }
+      return state
+    }
     try {
-      await execFileAsync('schtasks.exe', ['/Run', '/TN', TASK_NAME], { timeout: 15000, windowsHide: true })
+      await execFileAsync(SCHTASKS, ['/Run', '/TN', TASK_NAME], { timeout: 15000, windowsHide: true })
       logger.info('通过计划任务拉起 LibreHardwareMonitor')
     } catch {
       // 计划任务不存在或不可用：直接启动（若 LHM 需要提权，系统会自行弹 UAC）
       try {
-        await execFileAsync('cmd.exe', ['/c', 'start', '', this.exePath], { timeout: 15000, windowsHide: true })
+        await execFileAsync(CMD, ['/c', 'start', '', this.exePath], { timeout: 15000, windowsHide: true })
         logger.info('直接启动 LibreHardwareMonitor')
       } catch (error) {
         logger.warn('启动 LibreHardwareMonitor 失败:', error)
@@ -150,7 +158,7 @@ export class SensorBridge {
     }
     const ok = await this.waitReady(20000)
     return ok
-      ? this.readinessState()
+      ? await this.readinessState()
       : this.setState({ status: 'installed', message: '已安装但尚未上报传感器，可能仍在加载驱动' })
   }
 
@@ -181,12 +189,14 @@ export class SensorBridge {
     }
 
     // 已是管理员：直接继承权限启动，不再弹授权
-    if (isElevated()) {
+    if (await isElevated()) {
       logger.info('CorePulse 已以管理员身份运行，直接启动 LibreHardwareMonitor')
+      // 旧实例可能是普通权限启动的（温度恒为 0），先结束它再启动
+      await this.stopLhm()
       const ok = await this.startDirect()
       if (ok && (await this.waitReady(20000))) {
         this.markDeclined(false)
-        const directState = this.readinessState()
+        const directState = await this.readinessState()
         void this.registerTaskElevated()
         if (directState.status === 'ready') {
           this.notify('success', '温度传感器已启用', 'LibreHardwareMonitor 已在后台运行，温度类指标开始上报。')
@@ -231,7 +241,7 @@ export class SensorBridge {
     this.markDeclined(false)
     const ready = await this.waitReady(25000)
     if (ready) {
-      const state = this.readinessState()
+      const state = await this.readinessState()
       if (state.status === 'ready') this.notify(
         'success',
         '温度传感器已启用',
@@ -292,7 +302,7 @@ export class SensorBridge {
   /** 继承当前权限直接启动（用于 CorePulse 本身已是管理员的场景） */
   private async startDirect(): Promise<boolean> {
     try {
-      await execFileAsync('cmd.exe', ['/c', 'start', '', this.exePath], { timeout: 15000, windowsHide: true })
+      await execFileAsync(CMD, ['/c', 'start', '', this.exePath], { timeout: 15000, windowsHide: true })
       return true
     } catch (error) {
       logger.warn('直接启动 LibreHardwareMonitor 失败:', error)
@@ -300,23 +310,37 @@ export class SensorBridge {
     }
   }
 
-  /** 注册开机自启计划任务（仅在已提权时可用） */
-  private async registerTaskElevated(): Promise<void> {
+  /** 注册开机自启计划任务：需要提权，未提权时如实跳过（旧版只记日志，任务其实没建成） */
+  private async registerTaskElevated(): Promise<boolean> {
+    if (!(await isElevated())) {
+      logger.warn('当前不是管理员，跳过计划任务注册（下次登录时组件会以普通权限启动）')
+      return false
+    }
     const exe = this.exePath.replace(/'/g, "''")
     const script = [
-      "$ErrorActionPreference = 'SilentlyContinue'",
-      `$action = New-ScheduledTaskAction -Execute '${exe}'`,
-      '$trigger = New-ScheduledTaskTrigger -AtLogOn',
-      '$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\\$env:USERNAME" -LogonType Interactive -RunLevel Highest',
-      `Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null`,
-      'exit 0'
+      "$ErrorActionPreference = 'Stop'",
+      'try {',
+      `  $action = New-ScheduledTaskAction -Execute '${exe}'`,
+      '  $trigger = New-ScheduledTaskTrigger -AtLogOn',
+      '  $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\\$env:USERNAME" -LogonType Interactive -RunLevel Highest',
+      `  Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Trigger $trigger -Principal $principal -Force -Description 'CorePulse 温度传感器' | Out-Null`,
+      "  Write-Output 'TASK_OK'",
+      '} catch {',
+      '  Write-Output ("TASK_ERR " + $_.Exception.Message)',
+      '}'
     ].join('\r\n')
     try {
       const psArgs = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]
-      await execFileAsync('powershell.exe', psArgs, { timeout: 60000, windowsHide: true })
-      logger.info('已注册开机自启计划任务:', TASK_NAME)
+      const { stdout } = await execFileAsync(PS_EXE, psArgs, { timeout: 60000, windowsHide: true })
+      if (stdout.includes('TASK_OK')) {
+        logger.info('已注册开机自启计划任务:', TASK_NAME)
+        return true
+      }
+      logger.warn('注册计划任务失败:', stdout.replace(/\s+/g, ' ').slice(0, 200))
+      return false
     } catch (error) {
-      logger.warn('注册计划任务失败（不影响本次启用）:', error)
+      logger.warn('注册计划任务失败（不影响本次启用）:', error instanceof Error ? error.message : String(error))
+      return false
     }
   }
 
@@ -334,6 +358,9 @@ export class SensorBridge {
       '  $trigger = New-ScheduledTaskTrigger -AtLogOn',
       '  $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\\$env:USERNAME" -LogonType Interactive -RunLevel Highest',
       `  Register-ScheduledTask -TaskName '${TASK_NAME}' -Action $action -Trigger $trigger -Principal $principal -Force -Description 'CorePulse 温度传感器' | Out-Null`,
+      // 旧实例可能是普通权限启动的（温度恒为 0）：先结束再启动，避免两个实例抢同一个 WMI 命名空间
+      '  Get-Process "LibreHardwareMonitor" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue',
+      '  Start-Sleep -Milliseconds 800',
       '  Start-Process -FilePath $exe',
       "  Write-Output 'COREPULSE_OK'",
       '} catch {',
@@ -345,13 +372,11 @@ export class SensorBridge {
     const dir = path.join(app.getPath('userData'), 'sensors')
     const innerPath = path.join(dir, 'enable-sensors.ps1')
     const outerPath = path.join(dir, 'elevate-sensors.ps1')
-    // 绝对路径：提权上下文里 PATH 可能不含 PowerShell 目录，用裸命令名会报「拒绝访问」
-    const psExe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const outer = [
       "$ErrorActionPreference = 'Stop'",
       'try {',
       `  $args = @('-NoProfile','-ExecutionPolicy','Bypass','-File','${innerPath.replace(/'/g, "''")}')`,
-      `  $p = Start-Process -FilePath '${psExe.replace(/'/g, "''")}' -ArgumentList $args -Verb RunAs -PassThru -Wait`,
+      `  $p = Start-Process -FilePath '${PS_EXE.replace(/'/g, "''")}' -ArgumentList $args -Verb RunAs -PassThru -Wait`,
       '  Write-Output ("COREPULSE_EXIT " + $p.ExitCode)',
       '} catch {',
       '  Write-Output ("COREPULSE_ERR " + $_.Exception.Message)',
@@ -368,7 +393,7 @@ export class SensorBridge {
     }
 
     try {
-      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', outerPath], {
+      const { stdout } = await execFileAsync(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', outerPath], {
         timeout: 120000,
         maxBuffer: 1024 * 1024,
         windowsHide: true
@@ -376,7 +401,8 @@ export class SensorBridge {
       const text = stdout.trim()
       if (text.includes('COREPULSE_ERR')) {
         const reason = text.split('COREPULSE_ERR')[1]?.trim() ?? ''
-        return { ok: false, canceled: /canceled|cancelled|取消|1223|拒绝/i.test(reason), reason }
+        // 只有用户主动点「否」才算取消（1223 / canceled）；「拒绝访问」是策略拦截，不能记成用户拒绝
+        return { ok: false, canceled: /canceled|cancelled|取消|1223/i.test(reason), reason }
       }
       return { ok: text.includes('COREPULSE_OK'), reason: text.slice(0, 200) }
     } catch (error) {
@@ -393,22 +419,71 @@ export class SensorBridge {
 
   /**
    * 依据实际读数判断状态。
-   * 传感器实例存在不等于能用：LHM 未提权时温度/功耗恒为 0，
-   * 此时报「已就绪」但界面全是 --，所以只有真的读到温度才算 ready。
+   *
+   * 传感器实例存在不等于能用：LHM 未提权时照样登记上百个传感器，
+   * 但温度与功耗通道恒为 0。所以只有「真的读到有效温度」才算 ready；
+   * 有通道却全为 0 是权限问题（可修），连通道都没有才是硬件不上报（不可修）。
    */
-  private readinessState(): SensorBridgeState {
+  private async readinessState(): Promise<SensorBridgeState> {
     const values = this.cache?.values ?? {}
-    const hasTemp = values.cpuTemp !== undefined || values.gpuTemp !== undefined
-    if (hasTemp) {
+    if (values.cpuTemp !== undefined || values.gpuTemp !== undefined) {
       return this.setState({ status: 'ready', message: `传感器已就绪（${Object.keys(values).length} 项指标）` })
     }
-    if (!isElevated()) {
+
+    const diagnosis = this.diagnosis ?? diagnoseLhm([])
+    if (diagnosis.needsElevation) {
+      const elevated = await isElevated()
       return this.setState({
         status: 'needs-admin',
-        message: '组件已在运行，但温度读数为 0：需要管理员权限才能读取温度'
+        message: elevated
+          ? '组件已以管理员身份运行，但温度仍为 0：点「重新部署」重启组件即可恢复'
+          : '组件已在运行，但没有管理员权限，温度通道恒为 0：点「以管理员身份重启」即可读到温度'
       })
     }
-    return this.setState({ status: 'ready', message: '组件已就绪，但本机未提供温度传感器' })
+    if (!diagnosis.cpuChannel && !diagnosis.gpuChannel) {
+      return this.setState({
+        status: 'ready',
+        message: '组件已就绪，但本机没有暴露温度通道（AMD 核显/移动平台常见），温度类指标只能显示 --'
+      })
+    }
+    return this.setState({ status: 'ready', message: '组件已就绪，温度通道暂未上报有效值' })
+  }
+
+  /**
+   * 已就绪但没有开机计划任务时补注册一次。
+   * 没有任务，下次登录只能以普通权限启动组件，温度又变回 0 —— 于是每次开机都要弹一次授权。
+   */
+  async ensureAutostart(): Promise<void> {
+    if (!this.isInstalled() || this.wasDeclined()) return
+    if (this.state.status !== 'ready') return
+    if (await this.taskExists()) return
+    // 24 小时内只补一次：任务被组策略拦截时，避免每次启动都弹授权
+    const stampFile = path.join(app.getPath('userData'), 'sensors', 'autostart.json')
+    try {
+      const last = JSON.parse(fs.readFileSync(stampFile, 'utf8')) as { at?: number }
+      if (last.at && Date.now() - last.at < 24 * 3600 * 1000) return
+    } catch {
+      // 没有记录就当作需要补注册
+    }
+    try {
+      fs.mkdirSync(path.dirname(stampFile), { recursive: true })
+      fs.writeFileSync(stampFile, JSON.stringify({ at: Date.now() }), 'utf8')
+    } catch {
+      // 记录失败不影响后续尝试
+    }
+    logger.info('缺少开机自启计划任务，提权补注册一次')
+    await this.launchElevated()
+    this.setState(await this.readinessState())
+  }
+
+  /** 计划任务是否存在 */
+  private async taskExists(): Promise<boolean> {
+    try {
+      await execFileAsync(SCHTASKS, ['/Query', '/TN', TASK_NAME], { timeout: 10000, windowsHide: true })
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** 探一次 WMI，能读到传感器即视为可用 */
@@ -416,11 +491,72 @@ export class SensorBridge {
     try {
       const sensors = await queryLhmSensors(false)
       if (!sensors.length) return false
+      this.diagnosis = diagnoseLhm(sensors)
+      recordDiagnosis(this.diagnosis)
       this.cache = { at: Date.now(), values: metricsFromSensors(sensors) }
       return true
     } catch {
       return false
     }
+  }
+
+  /**
+   * 温度通道报 0 的自愈：以管理员权限重启组件一次。
+   *
+   * CorePulse 自己提权了就直接继承权限重启；没提权就走一次 UAC
+   * （内层脚本会先结束旧实例，避免两个 LHM 抢占同一个 WMI 命名空间）。
+   */
+  private async recoverElevation(): Promise<SensorBridgeState> {
+    this.recoverTried = true
+    const elevated = await isElevated()
+    logger.info(`温度通道为 0，尝试提权重启传感器组件（CorePulse 已提权=${elevated}）`)
+
+    if (elevated) {
+      await this.stopLhm()
+      const ok = await this.startDirect()
+      if (ok && (await this.waitReady(20000))) {
+        void this.registerTaskElevated()
+        const state = await this.readinessState()
+        if (state.status === 'ready') {
+          this.notify('success', '温度传感器已修复', '传感器组件已用管理员权限重启，温度类指标开始上报。')
+          this.onReady()
+        }
+        return state
+      }
+    } else {
+      this.setState({ status: 'needs-admin', message: '正在请求管理员权限以重启温度组件…' })
+      const launched = await this.launchElevated()
+      if (launched.canceled) {
+        this.markDeclined(true)
+        return this.setState({ status: 'declined', message: '已取消管理员授权，温度类指标保持不可读' })
+      }
+      if (launched.ok && (await this.waitReady(25000))) {
+        this.markDeclined(false)
+        const state = await this.readinessState()
+        if (state.status === 'ready') {
+          this.notify('success', '温度传感器已修复', '传感器组件已用管理员权限重启，温度类指标开始上报。')
+          this.onReady()
+        }
+        return state
+      }
+      logger.warn('提权重启未成功:', (launched.reason ?? '未返回结果').slice(0, 200))
+    }
+
+    return this.setState({
+      status: 'needs-admin',
+      message: '温度需要管理员权限：请在设置页本卡片点「以管理员身份重启」（只会弹一次授权）'
+    })
+  }
+
+  /** 结束正在运行的 LHM（提权进程需要提权才能结束，失败不阻塞后续流程） */
+  private async stopLhm(): Promise<void> {
+    try {
+      await execFileAsync(TASKKILL, ['/F', '/IM', 'LibreHardwareMonitor.exe'], { timeout: 10000, windowsHide: true })
+      logger.info('已结束旧的 LibreHardwareMonitor 实例')
+    } catch {
+      logger.info('没有可结束的 LibreHardwareMonitor 实例')
+    }
+    this.cache = null
   }
 
   private async waitReady(timeoutMs: number): Promise<boolean> {
@@ -462,7 +598,7 @@ export class SensorBridge {
       "exit 0"
     ].join('\n')
     try {
-      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', wrapper], {
+      await execFileAsync(PS_EXE, ['-NoProfile', '-NonInteractive', '-Command', wrapper], {
         timeout: 90000,
         windowsHide: true
       })

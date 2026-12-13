@@ -208,7 +208,10 @@ if (!gotLock) {
     )
     sensorBridge = sensors
     hardware.setSensorOverlay(() => sensors.read())
-    if (sensors.isInstalled()) void sensors.ensureRunning()
+    if (sensors.isInstalled()) {
+      // 先确保在跑（温度恒为 0 时会自愈提权），再确保开机自启任务存在
+      void sensors.ensureRunning().then(() => sensors.ensureAutostart())
+    }
 
     overlay = new OverlayWindow(config.get())
     registerIpc({ config, hardware, tuning, autoConfig, sensors, overlay, notify: toast, canStayInTray })
