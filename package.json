@@ -17,7 +17,7 @@
     "productName": "CorePulse",
     "copyright": "Copyright © 2026 CorePulse",
     "directories": {
-      "output": "release-v17"
+      "output": "release-v18"
     },
     "files": [
       "out/**/*",

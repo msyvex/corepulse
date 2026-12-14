@@ -24,24 +24,26 @@ export interface SyncResult {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** 目标目录中缺失、或与源大小不一致的文件名（只看源里存在的文件） */
+/** 递归列出 root 下所有文件的相对路径（组件包里有 zh-CN 等本地化子目录） */
+function listFiles(root: string, prefix = ''): string[] {
+  const out: string[] = []
+  for (const entry of fs.readdirSync(path.join(root, prefix), { withFileTypes: true })) {
+    const rel = prefix ? path.join(prefix, entry.name) : entry.name
+    if (entry.isDirectory()) out.push(...listFiles(root, rel))
+    else if (entry.isFile()) out.push(rel)
+  }
+  return out
+}
+
+/** 目标目录中缺失、或与源大小不一致的文件相对路径 */
 export function staleFiles(from: string, to: string): string[] {
-  return fs
-    .readdirSync(from)
-    .filter((name) => {
-      try {
-        return fs.statSync(path.join(from, name)).isFile()
-      } catch {
-        return false
-      }
-    })
-    .filter((name) => {
-      try {
-        return fs.statSync(path.join(to, name)).size !== fs.statSync(path.join(from, name)).size
-      } catch {
-        return true
-      }
-    })
+  return listFiles(from).filter((rel) => {
+    try {
+      return fs.statSync(path.join(to, rel)).size !== fs.statSync(path.join(from, rel)).size
+    } catch {
+      return true
+    }
+  })
 }
 
 export async function syncBundleFiles(
@@ -92,15 +94,17 @@ export async function syncBundleFiles(
   return { skipped: false, copied }
 }
 
-/** 逐个文件复制，返回仍失败的文件名（不抛错，由调用方决定重试还是报错） */
+/** 逐个文件复制，返回仍失败的文件相对路径（不抛错，由调用方决定重试还是报错） */
 function copyEach(from: string, to: string, names: string[], copied: string[]): string[] {
   const failed: string[] = []
-  for (const name of names) {
+  for (const rel of names) {
+    const dest = path.join(to, rel)
     try {
-      fs.copyFileSync(path.join(from, name), path.join(to, name))
-      if (!copied.includes(name)) copied.push(name)
+      fs.mkdirSync(path.dirname(dest), { recursive: true })
+      fs.copyFileSync(path.join(from, rel), dest)
+      if (!copied.includes(rel)) copied.push(rel)
     } catch {
-      failed.push(name)
+      failed.push(rel)
     }
   }
   return failed
