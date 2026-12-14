@@ -7,6 +7,7 @@ import type { MetricKey, SensorBridgeState } from '../../shared/types'
 import { queryLhmSensors, metricsFromSensors } from '../hardware/providers/LhmWmiProvider'
 import { diagnoseLhm, recordDiagnosis, type SensorDiagnosis } from '../hardware/SensorDiagnosis'
 import { isElevated } from '../utils/elevation'
+import { lhmDriverState } from '../hardware/DriverState'
 import { logger } from '../utils/logger'
 import { syncBundleFiles } from './lhmBundle'
 
@@ -202,7 +203,7 @@ export class SensorBridge {
         if (directState.status === 'ready') {
           this.notify('success', '温度传感器已启用', 'LibreHardwareMonitor 已在后台运行，温度类指标开始上报。')
         } else {
-          this.notify('warning', '温度传感器需要管理员权限', directState.message)
+          this.notify('warning', '温度传感器状态', directState.message)
         }
         this.onReady()
         return this.getState()
@@ -243,27 +244,28 @@ export class SensorBridge {
     }
 
     this.markDeclined(false)
-    const ready = await this.waitReady(25000)
-    if (ready) {
-      const state = await this.readinessState()
-      if (state.status === 'ready') this.notify(
-        'success',
-        '温度传感器已启用',
-        auto ? '已自动部署 LibreHardwareMonitor，温度 / 风扇 / 功耗现在可读。' : 'LibreHardwareMonitor 已启动，温度类指标开始上报。'
-      )
+    // 等到真的出现有效温度才算启用成功：只看「有没有传感器实例」会把
+    // 「驱动没加载、温度全 0」误报成已启用，用户于是反复授权却始终没有温度
+    const ready = await this.waitReady(25000, true)
+    const state = await this.readinessState()
+    if (ready && state.status === 'ready') {
+      // 温度真的读到了才算启用成功
+      if (this.cache?.values.cpuTemp !== undefined || this.cache?.values.gpuTemp !== undefined) {
+        this.notify(
+          'success',
+          '温度传感器已启用',
+          auto ? '已自动部署 LibreHardwareMonitor，温度 / 风扇 / 功耗现在可读。' : 'LibreHardwareMonitor 已启动，温度类指标开始上报。'
+        )
+      } else {
+        this.notify('warning', '温度传感器状态', state.message)
+      }
       this.onReady()
       return this.getState()
     }
 
-    this.setState({
-      status: 'installed',
-      message: '已安装，但温度尚未上报（可能需要确认驱动安装弹窗或重启一次）'
-    })
-    this.notify(
-      'warning',
-      '传感器已安装但尚未就绪',
-      '若系统弹出驱动安装提示请选择允许；仍无数据可重启一次 CorePulse。'
-    )
+    // 没等到温度：状态交给诊断决定措辞（权限 / 驱动被拦 / 硬件不上报，三种说法完全不同）
+    this.onReady()
+    this.notify('warning', '温度传感器已安装，但温度尚未上报', state.message)
     return this.getState()
   }
 
@@ -570,8 +572,12 @@ export class SensorBridge {
    * 依据实际读数判断状态。
    *
    * 传感器实例存在不等于能用：LHM 未提权时照样登记上百个传感器，
-   * 但温度与功耗通道恒为 0。所以只有「真的读到有效温度」才算 ready；
-   * 有通道却全为 0 是权限问题（可修），连通道都没有才是硬件不上报（不可修）。
+   * 但温度与功耗通道恒为 0。所以只有「真的读到有效温度」才算 ready。
+   *
+   * 温度恒为 0 有两种完全不同的原因，必须分开说，否则用户会一直按错误的提示操作：
+   * - 组件没提权 → 一次授权就能修（needs-admin）
+   * - 组件已提权、但 WinRing0 驱动没加载（易受攻击驱动黑名单 / HVCI / 安全软件）
+   *   → 再授权多少次都没用，只能换读数通道（ACPI 热区）或调整系统策略
    */
   private async readinessState(): Promise<SensorBridgeState> {
     const values = this.cache?.values ?? {}
@@ -581,12 +587,25 @@ export class SensorBridge {
 
     const diagnosis = this.diagnosis ?? diagnoseLhm([])
     if (diagnosis.needsElevation) {
-      const elevated = await isElevated()
+      const [elevated, driver] = await Promise.all([isElevated(), lhmDriverState()])
+      // 驱动没加载：问题出在内核驱动，不是权限
+      if (driver === 'absent') {
+        return this.setState({
+          status: 'ready',
+          message: elevated
+            ? '组件已以管理员身份运行，但内核驱动 WinRing0 未能加载（Windows 11 驱动黑名单或安全软件会拦它），CPU 温度改由 ACPI 热区提供'
+            : '组件已以管理员身份运行，但内核驱动 WinRing0 未能加载：CPU 温度改由 ACPI 热区提供（本项不需要授权）'
+        })
+      }
+      if (driver === 'loaded' && elevated) {
+        return this.setState({
+          status: 'ready',
+          message: '驱动已加载但温度仍为 0：点「重新部署」重启组件即可恢复'
+        })
+      }
       return this.setState({
         status: 'needs-admin',
-        message: elevated
-          ? '组件已以管理员身份运行，但温度仍为 0：点「重新部署」重启组件即可恢复'
-          : '组件已在运行，但没有管理员权限，温度通道恒为 0：点「以管理员身份重启」即可读到温度'
+        message: '组件已在运行，但没有管理员权限，温度通道恒为 0：点「启用并授权」即可读到温度'
       })
     }
     if (!diagnosis.cpuChannel && !diagnosis.gpuChannel) {
@@ -636,14 +655,21 @@ export class SensorBridge {
   }
 
   /** 探一次 WMI，能读到传感器即视为可用 */
-  private async probeReady(): Promise<boolean> {
+  /**
+   * 探一次 WMI：能读到传感器即视为可用。
+   * `requireTemp` 为真时还要等到真的出现有效温度 —— 驱动没加载时传感器有 116 个、
+   * 温度却全是 0，只数实例数会把这种状态误判成「已就绪」。
+   */
+  private async probeReady(requireTemp = false): Promise<boolean> {
     try {
       const sensors = await queryLhmSensors(false)
       if (!sensors.length) return false
       this.diagnosis = diagnoseLhm(sensors)
       recordDiagnosis(this.diagnosis)
       this.cache = { at: Date.now(), values: metricsFromSensors(sensors) }
-      return true
+      if (!requireTemp) return true
+      const { cpuTemp, gpuTemp } = this.cache.values
+      return cpuTemp !== undefined || gpuTemp !== undefined
     } catch {
       return false
     }
@@ -658,6 +684,12 @@ export class SensorBridge {
   private async recoverElevation(): Promise<SensorBridgeState> {
     this.recoverTried = true
     const elevated = await isElevated()
+    // 驱动被系统拦下时，再提权多少次也读不到温度（ACPI 兜底已经接手），
+    // 不在这里反复弹 UAC，直接把原因写清楚
+    if ((await lhmDriverState()) === 'absent' && elevated) {
+      logger.info('内核驱动未加载（可能被驱动黑名单拦下），跳过提权重启')
+      return this.readinessState()
+    }
     logger.info(`温度通道为 0，尝试提权重启传感器组件（CorePulse 已提权=${elevated}）`)
     /** 提权失败时带回可操作提示，别让用户只看到「需要管理员」 */
     let hint = ''
@@ -696,7 +728,7 @@ export class SensorBridge {
 
     return this.setState({
       status: 'needs-admin',
-      message: hint || '温度需要管理员权限：请在设置页本卡片点「以管理员身份重启」（只会弹一次授权）'
+      message: hint || '温度需要管理员权限：请在设置页本卡片点「启用并授权管理员」（只会弹一次授权）'
     })
   }
 
@@ -711,10 +743,10 @@ export class SensorBridge {
     this.cache = null
   }
 
-  private async waitReady(timeoutMs: number): Promise<boolean> {
+  private async waitReady(timeoutMs: number, requireTemp = false): Promise<boolean> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
-      if (await this.probeReady()) return true
+      if (await this.probeReady(requireTemp)) return true
       await new Promise((resolve) => setTimeout(resolve, 1500))
     }
     return false

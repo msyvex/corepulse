@@ -67,7 +67,7 @@ export function getDiagnosis(): SensorDiagnosis {
 /** 一句话说明「为什么温度读不到」，供界面与提示复用 */
 export function describeMissingTemp(diagnosis: SensorDiagnosis, which: 'cpu' | 'gpu'): string {
   if (diagnosis.needsElevation) {
-    return '组件已在运行，但温度通道读数为 0（没有管理员权限）：在设置页「温度传感器」点「以管理员身份重启」即可读到。'
+    return '组件已在运行，但温度通道读数为 0：要么组件缺管理员权限，要么内核驱动被系统拦下 —— 在「设置 → 温度传感器」点「启用并授权」，或看该卡片给出的具体原因。'
   }
   if (diagnosis.online && !diagnosis.tempUsable) {
     return which === 'cpu'

@@ -3,6 +3,7 @@ import path from 'node:path'
 import { IPC } from '../shared/ipc-channels'
 import type { AppConfig, ToastLevel, ToastMessage } from '../shared/types'
 import { logger } from './utils/logger'
+import { readAcpiCpuTemp } from './hardware/AcpiThermal'
 import { ConfigService } from './services/ConfigService'
 import { AutoConfigService } from './services/AutoConfigService'
 import { HardwareService } from './services/HardwareService'
@@ -207,7 +208,15 @@ if (!gotLock) {
       }
     )
     sensorBridge = sensors
-    hardware.setSensorOverlay(() => sensors.read())
+    hardware.setSensorOverlay(async () => {
+      const lhm = (await sensors.read()) ?? {}
+      // LHM 能给出 CPU 温度就别碰 ACPI；给出其它键（显存/风扇等）时也一并带上
+      if (lhm.cpuTemp !== undefined) return { values: lhm, from: 'lhm' }
+      const acpi = await readAcpiCpuTemp()
+      if (acpi === undefined) return Object.keys(lhm).length > 0 ? { values: lhm, from: 'lhm' } : null
+      // WinRing0 被系统拦下时 LHM 的 CPU 温度恒为 0，用 ACPI 热区补一个真实但较粗的值
+      return { values: { ...lhm, cpuTemp: acpi }, from: 'acpi' }
+    })
     if (sensors.isInstalled()) {
       // 先确保在跑（温度恒为 0 时会自愈提权），再确保开机自启任务存在
       void sensors.ensureRunning().then(() => sensors.ensureAutostart())

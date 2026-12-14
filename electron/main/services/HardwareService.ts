@@ -25,7 +25,7 @@ export class HardwareService {
    * 可选的传感器叠加层（内置 LibreHardwareMonitor）。
    * 只补当前数据源读不到的指标，例如 AMD 核显温度、CPU 温度。
    */
-  private overlay: (() => Promise<Partial<Record<MetricKey, number>> | null>) | null = null
+  private overlay: (() => Promise<{ values: Partial<Record<MetricKey, number>>; from: 'lhm' | 'acpi' } | null>) | null = null
 
   constructor(
     private readonly config: ConfigService,
@@ -96,7 +96,9 @@ export class HardwareService {
   }
 
   /** 注册传感器叠加层；返回 null 表示当前无数据，不影响主数据源 */
-  setSensorOverlay(fn: (() => Promise<Partial<Record<MetricKey, number>> | null>) | null): void {
+  setSensorOverlay(
+    fn: (() => Promise<{ values: Partial<Record<MetricKey, number>>; from: 'lhm' | 'acpi' } | null>) | null
+  ): void {
     this.overlay = fn
   }
 
@@ -107,12 +109,12 @@ export class HardwareService {
       const extra = await this.overlay()
       if (!extra) return
       for (const key of METRIC_KEYS) {
-        const value = extra[key]
+        const value = extra.values[key]
         if (snapshot.values[key] === undefined && typeof value === 'number' && Number.isFinite(value)) {
           snapshot.values[key] = value
         }
       }
-      if (Object.keys(extra).length > 0) snapshot.sensorsFrom = 'lhm'
+      if (Object.keys(extra.values).length > 0) snapshot.sensorsFrom = extra.from
     } catch {
       // 叠加层失败只影响温度类指标，主数据源继续工作
     }

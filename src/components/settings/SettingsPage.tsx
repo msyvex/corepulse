@@ -265,14 +265,14 @@ export function SettingsPage({
             <strong> LibreHardwareMonitor 0.9.4 </strong>
             （官方在 0.9.5 移除了 WMI 接口）。点「启用」后它会自动装到用户目录、
             注册开机自启计划任务并以管理员身份常驻，<strong>只弹一次</strong>授权窗口，之后静默运行。
-            监控只读取传感器数值，<strong>不会</strong>用它写入任何硬件设置。
+            监控只读取传感器数值，<strong>不会</strong>用它写入任何硬件设置。CPU 温度需要内核驱动，若 Windows 拦截了该驱动（驱动黑名单 / 内存完整性 / 安全软件），会改用 <strong>ACPI 热区</strong>给一个真实但较粗的温度，并在上方卡片注明。
           </div>
           <div className="auto-actions">
             <button className="btn btn-primary" disabled={sensors.busy} onClick={() => void sensors.install()}>
               {sensors.busy
                 ? '部署中…'
                 : sensors.state.status === 'needs-admin'
-                  ? '以管理员身份重启'
+                  ? '启用并授权管理员'
                   : sensors.state.status === 'ready' || sensors.state.status === 'installed'
                     ? '重新部署'
                     : '启用温度传感器'}

@@ -46,7 +46,7 @@ export interface HardwareSnapshot {
   stress?: boolean
   values: Partial<Record<MetricKey, number>>
   /** 温度类指标是否来自内置传感器组件（LibreHardwareMonitor WMI） */
-  sensorsFrom?: 'lhm'
+  sensorsFrom?: 'lhm' | 'acpi'
 }
 
 export type PanelStyle = 'number' | 'bar' | 'gauge' | 'spark'

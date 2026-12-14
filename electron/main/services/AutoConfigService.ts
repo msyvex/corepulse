@@ -245,7 +245,7 @@ function buildHints(
     switch (sensor?.status) {
       case 'ready':
         if (diagnosis.needsElevation) {
-          return '内置温度组件在运行，但缺管理员权限，温度通道恒为 0 —— 在「设置 → 温度传感器」点「以管理员身份重启」即可读到。'
+          return '内置温度组件的温度通道读数为 0：可能是缺管理员权限，也可能是内核驱动被系统拦下 —— 在「设置 → 温度传感器」查看具体原因。'
         }
         return diagnosis.cpuChannel || diagnosis.gpuChannel
           ? '内置温度组件已就绪，但这块显卡/主板没有暴露该温度通道（多数核显与部分 AMD 驱动不上报温度）。'
@@ -253,9 +253,9 @@ function buildHints(
       case 'installing':
         return '内置温度组件正在部署（首次会弹一次管理员授权），完成后温度类指标会自动补上。'
       case 'installed':
-        return '内置温度组件已安装但尚未上报传感器，可能需要重启一次 CorePulse，或允许系统的驱动安装提示。'
+        return '内置温度组件已安装但温度尚未上报：若是驱动被系统拦下，CPU 温度会改用 ACPI 热区提供。'
       case 'needs-admin':
-        return '内置温度组件缺少管理员权限（温度通道恒为 0）：在「设置 → 温度传感器」点「以管理员身份重启」即可，无需重启 CorePulse。'
+        return '内置温度组件缺少管理员权限（温度通道恒为 0）：在「设置 → 温度传感器」点「启用并授权」，只需一次 UAC。'
       case 'declined':
         return '你上次取消了内置温度组件的授权，可在「设置 → 温度传感器」中重新启用。'
       case 'failed':
