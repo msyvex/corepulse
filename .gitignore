@@ -2,7 +2,8 @@ node_modules/
 dist/
 out/
 release/
-release-*/
+# 只忽略仓库根下的打包输出目录；写成 `release-*/` 会把 docs/release-notes/ 一起吞掉
+/release-v*/
 *.log
 .DS_Store
 .vscode/

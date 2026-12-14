@@ -38,6 +38,7 @@
     - **LHM 在线判定必须数实例**：`root\LibreHardwareMonitor` 命名空间由 WMI Instrumentation 注册，进程退出后仍留在仓库里，只能查通、查不到任何 Sensor 实例。因此 `lhmRunning` 以「Sensor 实例数 > 0」为准；`LhmWmiProvider.start()` 在 0 实例时直接判不可用并抛错。
     - 能力验证（`HardwareService.probeMetrics`）真实采样两次确认读到数据；目标就是当前数据源时复用运行中实例并把传感器叠加层一起算进去（温度由叠加层补齐，不并入会被误判为读不到）。
     - **不降级原则**：只有推荐源的实测指标集覆盖本机系统、且确有新增时才切换；否则保留本机系统数据源（切换只会丢掉 ADL 的 GPU 占用/频率）。ADL 为进程级单例（`native/AdlBindings.ts` 的 `adl`），重复初始化会返回 REINITIALIZATION，且 `destroy()` 不再真正释放上下文。
+    - **组件部署幂等**：`SensorBridge.copyBundle()` 先逐文件比对大小，与内置包一致的文件一律不碰，只在必要时结束旧 LHM 实例后替换，并对 `EPERM/EBUSY`（安全软件瞬时扫描、dll 仍被映射）退避重试 3 次。不要退回 `fs.cpSync(force)` —— 它会先删后写，碰上被映射的 dll 直接 `EPERM` 并连带 `.version` 都写不下去，导致每次启动重试、永远卡在部署失败。
     - 幂等性：`general.autoConfigFingerprint` 记录硬件指纹，指纹不变不覆盖安全阈值与风扇曲线；`autoMetricsKey` 记录指标能力签名，签名不变不重排用户面板。用户手动指定数据源后 `dataSourcePinned=true`，自动配置不再改动该项。
     - 安全底线：自动配置只选后端（`tuning.backend`），**从不**把 `tuning.mode` 切成 `hardware`。
 11. **不伪造指标**：`HardwareSnapshot.values` 为 `Partial<Record<MetricKey, number>>`，读不到即缺字段；`nvml`/`lhm` 数据源共用操作系统级 CPU 采样（`native/CpuSampler.ts`），不再用模拟基线补齐，帧率始终留空。

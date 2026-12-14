@@ -8,6 +8,7 @@ import { queryLhmSensors, metricsFromSensors } from '../hardware/providers/LhmWm
 import { diagnoseLhm, recordDiagnosis, type SensorDiagnosis } from '../hardware/SensorDiagnosis'
 import { isElevated } from '../utils/elevation'
 import { logger } from '../utils/logger'
+import { syncBundleFiles } from './lhmBundle'
 
 const execFileAsync = promisify(execFile)
 
@@ -180,7 +181,7 @@ export class SensorBridge {
     this.setState({ status: 'installing', message: '正在部署 LibreHardwareMonitor…' })
 
     try {
-      this.copyBundle()
+      await this.copyBundle()
       this.writeConfig()
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
@@ -266,17 +267,33 @@ export class SensorBridge {
     return this.getState()
   }
 
-  /** 把内置的 LHM 文件复制到用户目录 */
-  private copyBundle(): void {
+  /**
+   * 把内置的 LHM 文件复制到用户目录。
+   *
+   * 为什么不再用 `fs.cpSync(force)`：force 会先删后写，碰上正被旧 LibreHardwareMonitor
+   * 进程映射的 dll 直接 EPERM，而且一失败就整体放弃、连 `.version` 都写不下去 ——
+   * 下次启动又判「没装好」，又覆盖又失败，卡成死循环
+   * （用户看到的就是「复制文件失败：EPERM: operation not permitted, unlink …Aga.Controls.dll」）。
+   * 具体策略见 services/lhmBundle.ts：先比大小、一样就不碰，必要时结束旧实例再退避重试。
+   */
+  private async copyBundle(): Promise<void> {
     const from = this.bundleDir
     if (!fs.existsSync(path.join(from, 'LibreHardwareMonitor.exe'))) {
       throw new Error('安装包内缺少 LibreHardwareMonitor 组件')
     }
-    fs.mkdirSync(this.installDir, { recursive: true })
-    fs.cpSync(from, this.installDir, { recursive: true, force: true })
-    const versionFile = path.join(this.installDir, '.version')
-    fs.writeFileSync(versionFile, BUNDLED_VERSION, 'utf8')
-    logger.info(`已复制内置 LibreHardwareMonitor ${BUNDLED_VERSION} 到 ${this.installDir}`)
+    const result = await syncBundleFiles(from, this.installDir, {
+      release: () => this.stopLhm(),
+      onLog: (message) => logger.info(message)
+    })
+    fs.writeFileSync(path.join(this.installDir, '.version'), BUNDLED_VERSION, 'utf8')
+    if (result.skipped) {
+      logger.info(`内置 LibreHardwareMonitor ${BUNDLED_VERSION} 已就位，跳过复制`)
+      return
+    }
+    logger.info(
+      `已复制内置 LibreHardwareMonitor ${BUNDLED_VERSION} 到 ${this.installDir}` +
+        (result.copied.length ? `（更新: ${result.copied.join(',')}）` : '')
+    )
   }
 
   /**
